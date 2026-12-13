@@ -30,9 +30,9 @@ internal static class Mx42Integration
         void Put(int at,uint x)=>BinaryPrimitives.WriteUInt32LittleEndian(value.AsSpan(at),x);
         Put(MxeLayout.MagicAt,Magic);Put(MxeLayout.Nonce,nonce);BinaryPrimitives.WriteUInt16LittleEndian(value.AsSpan(MxeLayout.VersionAt),MxeLayout.Version);Put(MxeLayout.Revision,revision);Put(MxeLayout.Arg0,arg0);Put(MxeLayout.Arg1,arg1);Put(MxeLayout.Length,(uint)payload.Length);payload.CopyTo(value,MxeLayout.Header);
         bool Matches(WireRecord r)=>r.Type==MxeLayout.RecordType&&r.Value.Length>=MxeLayout.Header&&BinaryPrimitives.ReadUInt16LittleEndian(r.Value)==MxeLayout.Marker&&r.Value[MxeLayout.Service]==service&&r.Value[MxeLayout.Operation]==op&&U(r.Value,MxeLayout.MagicAt)==Magic&&U(r.Value,MxeLayout.Nonce)==nonce;
-        // NAM COMMIT includes bounded erase/program/readback of journal and target sectors.
+        // NAM and drum bank commits include erase/program/readback of multiple sectors.
         // Allow its one reply to complete; never retry a timed-out commit.
-        int timeout=service==5&&op==3?15000:service==0?500:3000;
+        int timeout=(service,op) is (DrumLive.Service,6) or (5,3)?15000:service==0?500:3000;
         var kind=DeviceOperations.Integration(service,op);
         string? audit=kind==DeviceOperationKind.Query?null:await EditorAuditLog.PrepareAsync("integration",new{service,op,kind=kind.ToString(),revision,arg0,arg1,payload,nonce,state="prepared"});
         DeviceResponse response;

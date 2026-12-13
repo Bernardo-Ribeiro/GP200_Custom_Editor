@@ -62,6 +62,7 @@ public sealed partial class SettingsWindow:Window
         midiSettings.Children.Add(new TextBlock{Foreground=Brushes.LightGray,Text=UiText.T("Omni recibe en todos los canales. DIN Only, USB Only y External usan reloj externo; en esos modos TAP Tempo no controla el tempo. Clock Out habilita la salida de reloj del equipo."),TextWrapping=TextWrapping.Wrap,Margin=new(0,15,0,0)});
         var notes=Tab(UiText.T("Release Notes"));notes.Children.Add(new TextBlock{Foreground=Brushes.WhiteSmoke,Text=UiText.T("Distribución integrada de presets y cadena. Patch Setting con CTRL, EXP, Quick Access y FX Loop. Settings organizado por función y carga de IR con selección de slot. Firmware y factory reset excluidos."),TextWrapping=TextWrapping.Wrap});
         var drum=Tab(UiText.T("Ritmos"));Choice(drum,UiText.T("Patrón"),DeviceSettings.DrumPatterns,state.Drum(0),0,v=>DeviceSettings.SetDrum(0,v));Number(drum,UiText.T("Volumen"),state.Drum(1),0,100,v=>DeviceSettings.SetDrum(1,(int)v),true);Number(drum,UiText.T("Tempo BPM"),state.Drum(2),40,250,v=>DeviceSettings.SetDrum(2,(int)v),true);
+        AddDrumGrid(drum);
         var play=new Button{Content=state.DrumPlaying?UiText.T("Parar ritmo"):UiText.T("Reproducir ritmo"),Padding=new(8,4,8,4),HorizontalAlignment=HorizontalAlignment.Left,Margin=new(0,12,0,0)};play.Click+=async(_,_)=>await Apply(DeviceSettings.SetDrumPlaying(!state!.DrumPlaying));drum.Children.Add(play);
         drum.Children.Add(new TextBlock{Foreground=Brushes.WhiteSmoke,Text=UiText.T("Afinador y looper: asignables a footswitch. Una pantalla de control equivalente en el editor oficial aún no está acreditada."),TextWrapping=TextWrapping.Wrap,Margin=new(0,18,0,0)});
         var midi=Tab(UiText.T("Lista MIDI"));midi.Children.Add(new TextBlock{Foreground=Brushes.WhiteSmoke,Text=UiText.T("Referencia del manual suministrado, páginas PDF 76–78. Consulta; no envía mensajes MIDI."),TextWrapping=TextWrapping.Wrap,Margin=new(0,0,0,12)});
@@ -80,6 +81,16 @@ public sealed partial class SettingsWindow:Window
         languagePanel.Children.Add(language);
         languagePanel.Children.Add(new TextBlock{Text=UiText.T("Idioma guardado. Reinicia la aplicación para aplicarlo."),Margin=new Thickness(0,12,0,0),TextWrapping=TextWrapping.Wrap});
         language.SelectionChanged+=(_,_)=>{var preferences=AppPreferences.Load();(preferences with{Language=language.SelectedIndex==0?"en":"es"}).Save();};
+        if(state==null)AddDrumGrid(Tab("Ritmos"));
+    }
+    void AddDrumGrid(StackPanel panel)
+    {
+        var button=new Button{Content=UiText.Language=="es"?"Editor de patrones":"Pattern grid",HorizontalAlignment=HorizontalAlignment.Left,Margin=new(0,10,0,0)};
+        button.Click+=(_,_)=>{
+            try{new DrumGridWindow(state?.Drum(0)??0){Owner=this}.ShowDialog();}
+            catch(Exception ex){status.Text=ex.Message;}
+        };
+        panel.Children.Add(button);
     }
     void Heading(StackPanel panel,string title)=>panel.Children.Add(new TextBlock{Foreground=Brushes.WhiteSmoke,Text=UiText.T(title),FontSize=14,FontWeight=FontWeights.SemiBold,Margin=new(0,10,0,6)});
     void Globals(StackPanel panel,int[] selectors)

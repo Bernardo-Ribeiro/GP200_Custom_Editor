@@ -25,6 +25,7 @@
     
     
     <Content Include="Data\nam-a2-lite-config.json" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Data\factory.gpdrums" CopyToOutputDirectory="PreserveNewest" />
 
     <Content Include="Converter\**\*" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Data\OfficialImages\**\*" CopyToOutputDirectory="PreserveNewest" />

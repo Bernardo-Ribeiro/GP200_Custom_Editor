@@ -5,7 +5,8 @@ internal enum Mx42Capability : uint
 {
     CoherentActive = 1, UniversalSlotSix = 2, SlotElevenParameter12 = 4, Chain = 8,
     SceneSnapshot = 16, SceneRestore = 32, SceneBase = 64, NamNames = 128,
-    PresetAdmission = 256, NamUpload = 512, NamRecovery = 1024, CabMap = 2048, BranchPan = 4096
+    PresetAdmission = 256, NamUpload = 512, NamRecovery = 1024, CabMap = 2048, BranchPan = 4096,
+    DrumLive = 8192, DrumBank = 16384, DrumLength = 32768
 }
 internal static class SceneLayout
 {
