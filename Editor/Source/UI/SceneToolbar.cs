@@ -25,7 +25,7 @@ internal sealed class SceneToolbar:StackPanel
         for(int i=0;i<4;i++)
         {
             int scene=i;var button=new Button{Content=((char)('A'+i)).ToString(),Tag=$"scene-{i}",MinWidth=32,Padding=new Thickness(9,7,9,7),Margin=new Thickness(2,0,2,0)};Buttons[i]=button;
-            button.ToolTip=L("Left-click: recall. Right-click: capture current sound here. Save to retain Scenes.","Clic izquierdo: recuperar. Clic derecho: capturar aquí el sonido actual. Guardar conserva las escenas.");
+            button.ToolTip=L("Click to recall. Click the active Scene again to return to BASE on supported firmware. Right-click to capture. Save to retain Scenes.","Pulsa para recuperar. Pulsa de nuevo la escena activa para volver a BASE en firmware compatible. Clic derecho para capturar. Guarda para conservar las escenas.");
             button.Click+=async(_,_)=>await Run(3+scene);
             bool captureGesture=false;
             button.PreviewMouseRightButtonDown+=(_,e)=>{captureGesture=true;button.CaptureMouse();e.Handled=true;};
@@ -125,13 +125,14 @@ public sealed partial class EditorWindow
             var session=live;var entry=liveEntry;var before=await session.ReadCurrentAsync();
             string folder=Path.Combine(AppPaths.Evidence,$"scene-toolbar-{DateTime.UtcNow:yyyyMMdd-HHmmssfff}-{Guid.NewGuid():N}");Directory.CreateDirectory(folder);File.WriteAllBytes(Path.Combine(folder,"before.prst"),before.ToBytes());
             lastSceneCommand=DateTime.UtcNow;
-            int actual=await SceneMailbox.Command(before.Index,before.GetEffect(10).Code,command,Path.Combine(folder,"response.json"));
+            if(before.Index!=entry.DeviceSlot)throw new IOException("Active preset changed. No Scene command sent.");
+            var (actual,returnedToBase)=await SceneMailbox.ToolbarCommand(before,command,Path.Combine(folder,"response.json"));
             var after=await session.ReadCurrentAsync();if(after.Index!=before.Index)throw new IOException("Active preset changed during Scene command. No command was repeated.");
-            if(command>=3&&actual!=(command-3)%4||command==1&&actual!=4||command==2&&actual==4)throw new IOException("The GP-200 did not confirm the requested Scene operation. No command was repeated.");
+            if(command>=3&&!returnedToBase&&actual!=(command-3)%4||command==1&&actual!=4||command==2&&actual==4)throw new IOException("The GP-200 did not confirm the requested Scene operation. No command was repeated.");
             session.AcceptSnapshot(after);entry.Document=after;if(command>=7)entry.MarkSceneCaptured();desiredLive=null;pendingLive=null;
             EditorAuditLog.SupplementBytes(Path.Combine(folder,"after.prst"),after.ToBytes());
             RefreshLibrary();Render();nextSceneStatus=DateTime.UtcNow.AddSeconds(2);
-            status.Text=command>=7?(UiText.Language=="es"?$"Escena {(char)('A'+command-7)} capturada. Guardar conserva las escenas.":$"Scene {(char)('A'+command-7)} captured. Save to retain Scenes."):(actual<4?$"Scene {(char)('A'+actual)}":actual==4?"Scenes OFF":"Scenes ON");
+            status.Text=returnedToBase?"BASE":command>=7?(UiText.Language=="es"?$"Escena {(char)('A'+command-7)} capturada. Guardar conserva las escenas.":$"Scene {(char)('A'+command-7)} captured. Save to retain Scenes."):(actual<4?$"Scene {(char)('A'+actual)}":actual==4?"Scenes OFF":"Scenes ON");
             return actual;
         }
         finally{liveBusy=false;IsEnabled=true;}

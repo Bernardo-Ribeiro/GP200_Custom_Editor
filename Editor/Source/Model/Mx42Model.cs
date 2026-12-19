@@ -60,11 +60,92 @@ public sealed partial class Catalog
         foreach(var pair in mxAlgorithms.Where(x=>x.Key.family==slot))if(pair.Value.Code==code)return new(slot,slot,pair.Key.ordinal,code,false,true);
         return new(slot,-1,-1,code,false,false);
     }
+    // R214 revisions share the same USB flags. Learn only these two exact
+    // layouts from the connected device, never from an imported file.
+    bool? namEq, stereoIn;
+    internal void ResetParameterLayouts(){namEq=stereoIn=null;}
+    static readonly ParameterInfo stereoSwitch=new(4,"Stereo In","Switch","","0 … 1","0")
+    {
+        Attributes=new Dictionary<string,string>{{"Min","0"},{"Max","1"},{"step","1"}},
+        Menus=[new("OFF",0),new("ON",1)]
+    };
+    internal async Task DiscoverParameterLayouts(PresetDocument active)
+    {
+        if(!IsMx42||!Mx42Integration.Supports(Mx42Capability.SceneSnapshot)||
+           (namEq.HasValue&&stereoIn.HasValue))return;
+        Mx42SceneSnapshot? snapshot=null;
+        bool? eq=namEq,stereo=stereoIn;
+        for(int slot=0;slot<11;slot++)
+        {
+            var effect=active.GetEffect(slot);
+            var id=Identity(slot,effect.Code);
+            if(!id.Known||id.IsNone)continue;
+            bool nam=id.EffectiveFamily==11;
+            if(nam?namEq.HasValue:stereoIn.HasValue||id.EffectiveFamily!=7||id.Ordinal!=0)continue;
+            snapshot??=await Mx42SceneUsb.Read();
+            if(snapshot.Slot!=active.Index||snapshot.Key(slot)!=((uint)id.EffectiveFamily<<24|(uint)id.Ordinal))
+                throw new IOException("Active preset changed during effect discovery. Read the GP-200 again.");
+            bool extended=ExtendedLayout(effect,snapshot,nam,nam?eq:stereo);
+            if(nam)eq=extended;else stereo=extended;
+        }
+        namEq=eq;stereoIn=stereo;
+    }
+    static bool ExtendedLayout(Effect effect,Mx42SceneSnapshot snapshot,bool nam,bool? known)
+    {
+        int slot=effect.Module,chain=slot==10?SceneLayout.ChainMask:0;
+        int mask=snapshot.Mask(slot);
+        bool extended=mask==(chain|31);
+        if((!extended&&mask!=(chain|(nam?3:15)))||
+           (nam&&extended&&BitConverter.SingleToUInt32Bits(effect.Parameters[5])!=0x45514e31u)||
+           (known.HasValue&&known!=extended))
+            throw new InvalidDataException($"Unsupported Scene mask 0x{mask:X4} in slot {slot+1}.");
+        return extended;
+    }
+
+    // Only called on a private file catalog. R214 S2 NOR table at 0x5C81A8,
+    // stride 72. Native CAB codes are stable, relocated CABs use table indices.
+    internal void ConfigureSceneFile(PresetDocument live,Mx42SceneSnapshot snapshot)
+    {
+        if(!IsMx42)throw new NotSupportedException("Open Scene files using the Custom profile.");
+        int[] cabOrder=[0,1,2,20,11,3,4,18,27,22,30,17,14,19,31,32,33,34,48,43,
+            8,15,5,6,7,16,10,13,36,9,25,12,21,23,24,26,28,29,35,37,38,39,40,41,
+            42,44,45,46,47,49,50,55,51,57,53,54,52,56,59,58];
+        uint cab=live.GetEffect(5).Code;
+        // Preserve the template order for legacy files that explicitly identify it.
+        int legacy=Array.IndexOf(mxCabBaseline,cab);
+        if(legacy<0||legacy>=cabOrder.Length||cabOrder[legacy]==legacy||snapshot.Key(5)!=(0x05000000u|(uint)legacy))
+            ApplyMx42CabMap(cabOrder.Select(i=>mxCabBaseline[i]).Concat(mxCabBaseline.Skip(cabOrder.Length)).ToArray());
+        for(int slot=0;slot<11;slot++)
+        {
+            var effect=live.GetEffect(slot);
+            var id=Identity(slot,effect.Code);
+            if(!id.Known||id.IsNone)continue;
+            if(id.EffectiveFamily==11)namEq=ExtendedLayout(effect,snapshot,true,namEq);
+            if(id.EffectiveFamily==7&&id.Ordinal==0)stereoIn=ExtendedLayout(effect,snapshot,false,stereoIn);
+        }
+    }
+    internal int SceneMask(int slot,uint code)
+    {
+        var algorithm=Find(slot,code)??throw new InvalidDataException("Unknown Scene algorithm.");
+        int mask=slot==10?SceneLayout.ChainMask:0;
+        foreach(var p in algorithm.Parameters)mask|=1<<p.Slot;
+        return mask;
+    }
     internal AlgorithmInfo? MxFind(int slot,uint code)
     {
         var id=Identity(slot,code);if(!id.Known)return null;
         var algorithm=id.IsNone?new AlgorithmInfo(FamilyNames[id.EffectiveFamily],code,"NONE",[],null){ResourceName="NONE"}:mxAlgorithms[(id.EffectiveFamily,id.Ordinal)];
-        if(id.EffectiveFamily==11&&!id.IsNone)algorithm=algorithm with{Name=Mx42NamLabels[id.Ordinal]};
+        if(id.EffectiveFamily==11&&!id.IsNone)
+        {
+            algorithm=algorithm with{Name=Mx42NamLabels[id.Ordinal]};
+            if(namEq==true)
+            {
+                var input=algorithm.Parameters[0];
+                algorithm=algorithm with{Parameters=[input,input with{Slot=2,Name="Bass"},input with{Slot=3,Name="Middle"},input with{Slot=4,Name="Treble"},algorithm.Parameters[1]]};
+            }
+        }
+        if(stereoIn==true&&id.EffectiveFamily==7&&id.Ordinal==0)
+            algorithm=algorithm with{Parameters=[..algorithm.Parameters,stereoSwitch]};
         return algorithm with{Code=code,PhysicalSlot=slot,FamilyId=id.EffectiveFamily,Ordinal=id.Ordinal,IsNone=id.IsNone};
     }
     public AlgorithmInfo[] ForFamily(int slot,int family)
@@ -138,7 +219,7 @@ public sealed partial class Catalog
             uint code=before.GetEffect(slot).Code;if(after.GetEffect(slot).Code!=code)throw new InvalidDataException("CAB observation changed algorithm identity.");
             var id=Identity(slot,code);uint key=BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(94+4*slot));
             if(!id.Known||data[66+slot]!=(key&65535))throw new InvalidDataException("Invalid Scene selection identity for CAB observation.");
-            int expectedMask=slot==10?0x6000:0;foreach(var parameter in Find(slot,code)!.Parameters)expectedMask|=1<<parameter.Slot;
+            int expectedMask=SceneMask(slot,code);
             if(BinaryPrimitives.ReadUInt16LittleEndian(data.AsSpan(138+2*slot))!=expectedMask)throw new InvalidDataException("CAB observation ownership mask differs.");
             if(slot==5&&id.EffectiveFamily==5&&!id.IsNone&&(code>>24)==0x0a)
             {

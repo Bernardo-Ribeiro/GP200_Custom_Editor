@@ -17,12 +17,22 @@ public sealed record ScenePresetBundle(string Schema,string FirmwareHash,byte[] 
     public static ScenePresetBundle Load(string path)
     {
         if(new FileInfo(path).Length>128*1024)throw new InvalidDataException("Scene file exceeds 128 KiB.");
-        string text=File.ReadAllText(path);using var json=JsonDocument.Parse(text);
+        return Parse(File.ReadAllText(path));
+    }
+    internal static ScenePresetBundle Parse(string text,LocalSceneFile? local=null)
+    {
+        using var json=JsonDocument.Parse(text);
         if(!json.RootElement.TryGetProperty("Schema",out var schema)||schema.ValueKind!=JsonValueKind.String)throw new InvalidDataException("Scene file schema is missing or invalid.");
         if(schema.GetString()=="gp200-mx42-scene-preset/v1")
-            return Wrap(Mx42PresetBundle.Load(path));
+        {
+            var raw=json.RootElement.Deserialize<Mx42PresetBundle>()??throw new InvalidDataException("Empty Scene backup.");
+            local?.Prepare(raw,false);
+            return Wrap(raw);
+        }
         if(schema.GetString()!="gp200-mx42-scene-envelope/v1")throw new NotSupportedException("Custom5 Scene files are not supported. No write was sent.");
-        var b=JsonSerializer.Deserialize<ScenePresetBundle>(text)??throw new InvalidDataException("Empty Scene file.");b.Validate();return b;
+        var b=json.RootElement.Deserialize<ScenePresetBundle>()??throw new InvalidDataException("Empty Scene file.");
+        if(b.Mx42!=null)local?.Prepare(b.Mx42,true);
+        b.Validate();return b;
     }
     internal void Validate()
     {

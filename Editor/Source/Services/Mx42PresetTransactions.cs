@@ -28,8 +28,8 @@ public sealed record Mx42PresetBundle(string Schema,byte[] BasePreset,byte[] Liv
         }
         for(int m=0;m<11;m++)
         {
-            int expected=m==10?SceneLayout.ChainMask:0;foreach(var parameter in CatalogRuntime.Current.Find(m,live.GetEffect(m).Code)!.Parameters)expected|=1<<parameter.Slot;
-            if(BinaryPrimitives.ReadUInt16LittleEndian(d.AsSpan(SceneLayout.Ownership+2*m))!=expected)throw new InvalidDataException("Scene mask does not match effective algorithm ownership.");
+            int expected=CatalogRuntime.Current.SceneMask(m,live.GetEffect(m).Code);
+            if(s.Mask(m)!=expected)throw new InvalidDataException($"Scene mask mismatch in slot {m+1} (0x{s.Mask(m):X4}, expected 0x{expected:X4}).");
         }
         if(s.HasScenes)
         {
@@ -77,14 +77,49 @@ public sealed class Mx42PresetTransactions
     }
     async Task<Mx42PresetBundle> Backup(int slot)
     {var b=await Capture(slot);b.Save(Path.Combine(DirectoryPath,$"{++ordinal:0000}-{slot}-before.gpscene"));File.WriteAllBytes(Path.Combine(DirectoryPath,$"{ordinal:0000}-{slot}-stored-before.prst"),(await bank.ReadAsync(slot)).ToBytes());return b;}
-    async Task Apply(PresetDocument p)
-    {var live=await LiveEditing.ConnectCurrentAsync();await live.ApplyCore(At(p,live.Baseline.Index));var after=await bank.ActiveAsync();if(!Same(p,after))throw new IOException("Live native preset readback differs; no retry sent.");}
+    // A snapshot's LIVE section is a restore precondition. Physical EXP can
+    // already have moved its targets away from the saved BASE after selection.
+    internal static PresetDocument WithRuntimeExp(PresetDocument target,PresetDocument current)
+    {
+        if(target.Index!=current.Index)throw new IOException("Active preset changed during Scene restore.");
+        var result=new PresetDocument(target.ToBytes());
+        foreach(var a in target.Expression.Where(a=>a.Module<11&&a.Parameter<15))
+        {
+            var effect=result.GetEffect(a.Module);var runtime=current.GetEffect(a.Module);
+            if(effect.Code!=runtime.Code)continue;
+            effect.Parameters[a.Parameter]=runtime.Parameters[a.Parameter];
+            result.SetEffect(a.Module,effect.Enabled,effect.Parameters);
+        }
+        return result;
+    }
+    async Task Apply(PresetDocument p,Mx42SceneSnapshot source)
+    {
+        var live=await LiveEditing.ConnectCurrentAsync();
+        var target=WithRuntimeExp(p,live.Baseline);
+        await live.ApplyCore(At(target,target.Index));
+        var after=await bank.ActiveAsync();
+        if(!Same(WithRuntimeExp(target,after),after))throw new IOException("Live native preset readback differs; no retry sent.");
+        var current=await Mx42SceneUsb.Read();
+        await Mx42SceneUsb.Restore(source.PrepareRestore(target,current),current.Revision);
+    }
     async Task EnsureSceneState()
     {
         // Existing mode setter allocates its native State, without capture or recall.
         // Leaving Scene mode retains bank RAM; caller restores original global mode.
         var active=await bank.ActiveAsync();int mode=await SceneMailbox.Command(active.Index,active.GetEffect(10).Code,2,Path.Combine(DirectoryPath,$"{++ordinal:0000}-scene-init.json"),true,active);
         if(mode==4)throw new IOException("Native Scene runtime initialization was not confirmed.");
+    }
+    async Task VerifyStore(int slot,PresetDocument expected)
+    {
+        var saved=await bank.ReadAsync(slot);
+        if(Same(expected,saved))return;
+        // Only repeat the read. A STORE is never replayed.
+        await Task.Delay(150);
+        var confirmed=await bank.ReadAsync(slot);
+        if(Same(expected,confirmed))return;
+        EditorAuditLog.Supplement(Path.Combine(DirectoryPath,$"{slot}-store-readback.json"),
+            new{expected=expected.ToBytes(),first=saved.ToBytes(),actual=confirmed.ToBytes()});
+        throw new IOException($"STORE sent to {BankService.Position(slot)}, but the saved preset differs. No retry sent. Backup: "+DirectoryPath);
     }
     async Task Write(int slot,Mx42PresetBundle bundle)
     {
@@ -99,16 +134,28 @@ public sealed class Mx42PresetTransactions
         await Select(slot);
         if(!Same(baseDoc,await bank.ReadAsync(slot)))throw new IOException("Native PRST replacement readback differs. Backup: "+DirectoryPath);
         var destination=await Mx42SceneUsb.Read();var baseBank=source.HasBase?source.AtBase():source.WithLive(baseDoc,255);
-        await Mx42SceneUsb.Restore(baseBank,destination.Revision);
+        var restored=await Mx42SceneUsb.Restore(baseBank.PrepareRestore(baseDoc,destination),destination.Revision);
+        // STORE samples LIVE, which can inherit the clock tempo and physical EXP.
+        // Stage the patch values only, preserving clock settings and EXP bindings.
+        var live=await LiveEditing.ConnectCurrentAsync();
+        if(!baseBank.SameLive(restored)||live.Baseline.Tempo!=baseDoc.Tempo)
+        {
+            var target=WithRuntimeExp(live.Baseline,baseDoc);
+            if(target.Tempo!=baseDoc.Tempo)target.SetPatchTempo(baseDoc.Tempo);
+            await live.ApplyCore(target);
+            restored=await Mx42SceneUsb.Read();
+        }
+        if(restored.Slot!=slot||!baseBank.SameBank(restored)||!Same(baseDoc,await bank.ActiveAsync()))
+            throw new IOException("Active preset differs from BASE. Preset replacement already sent, STORE not sent. Backup: "+DirectoryPath);
         using(var operation=Mx42Policy.ActiveOperation(slot))await Send(BankService.Commit(slot,baseDoc.Name));
-        if(!Same(baseDoc,await bank.ReadAsync(slot)))throw new IOException("Native STORE readback differs. Backup: "+DirectoryPath);
+        await VerifyStore(slot,baseDoc);
         // Discard cache and verify actual SC10 decoded from NOR; never validate only RAM.
         await Reload(slot);var persisted=await Mx42SceneUsb.Read();
         if(!baseBank.SamePersistentBank(persisted))
         {File.WriteAllBytes(Path.Combine(DirectoryPath,"persisted-expected.bin"),baseBank.ToBytes());File.WriteAllBytes(Path.Combine(DirectoryPath,"persisted-actual.bin"),persisted.ToBytes());throw new IOException("Persisted SC10/BASE differs after reload. Backup: "+DirectoryPath);}
         if(!Mx42ChainUsb.HasSavedConfig(liveDoc))
         {Mx42ChainUsb.Project(liveDoc,await Mx42ChainUsb.Read());source=source.WithLive(liveDoc,source.Active);}
-        await Apply(liveDoc);var current=await Mx42SceneUsb.Read();await Mx42SceneUsb.Restore(source,current.Revision);
+        await Apply(liveDoc,source);
     }
     async Task<T> Transaction<T>(Func<Task<T>> action,bool writing)
     {
@@ -121,7 +168,7 @@ public sealed class Mx42PresetTransactions
             // On failure, preserve evidence and stop; no uncertain rollback/replay.
             T result=await action();
             if(!modified.Contains(slot))
-            {await Select(slot);await EnsureSceneState();await Apply(new PresetDocument(original.LivePreset));var current=await Mx42SceneUsb.Read();await Mx42SceneUsb.Restore(original.Validate(),current.Revision);}
+            {await Select(slot);await EnsureSceneState();await Apply(new PresetDocument(original.LivePreset),original.Validate());}
             else await Select(slot);
             await Send(new WireRecord(0x1008,[(byte)24,0,(byte)originalMode,0]));
             if(new DeviceSettings((await DeviceSession.Current.Read(ReadQuery.State)).Records).Global(24)!=originalMode)throw new IOException("Original footswitch mode was not restored.");

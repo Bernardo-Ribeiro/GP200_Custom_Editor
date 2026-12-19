@@ -2,6 +2,9 @@ using System.Buffers.Binary;
 namespace Gp200.Replica;
 internal static class Mx42Policy
 {
+    // Interactive AMP select. The firmware owns the setting, routing and CAB choice.
+    internal static ReadOnlySpan<byte> AutoCabTag => [0xac,0xff,0xff];
+    internal static bool SupportsAutoCab=>Mx42Integration.Supports(Mx42Capability.AutoCabMatch|Mx42Capability.UniversalSlotSix);
     static readonly AsyncLocal<int?> activeIndex=new();
     static readonly AsyncLocal<int?> replacementIndex=new();
     internal static IDisposable ReplacementOperation(int index)=>new ReplacementScope(index);
@@ -71,8 +74,12 @@ internal static class Mx42Policy
             if(Mx42ResourcePolicy.Accept(r))continue; // Existing native Stock handlers, native ARM/NOR replay verified.
             if(!activeIndex.Value.HasValue)throw new NotSupportedException("MX42 write requires an active-preset operation with a preflight and readback.");
             if(r.Type==0x2003&&v.Length==20&&U(0)==activeIndex.Value)continue;
-            if(r.Type==0x16&&v.Length==8&&v[0]<11&&(v[0]!=5||Mx42Integration.Supports(Mx42Capability.UniversalSlotSix))&&v[1]==0&&U(2)==0&&catalog.Identity(v[0],BinaryPrimitives.ReadUInt32LittleEndian(v.AsSpan(4))).Known)continue;
-            if(r.Type==0x16&&v.Length==8&&v[0]==5&&catalog.Identity(5,BinaryPrimitives.ReadUInt32LittleEndian(v.AsSpan(4))) is {Known:true,EffectiveFamily:5,IsNone:false})continue;
+            if(r.Type==0x16&&v.Length==8&&v[0]<11)
+            {
+                var id=catalog.Identity(v[0],BinaryPrimitives.ReadUInt32LittleEndian(v.AsSpan(4)));
+                if(id.Known&&v[1]==0&&U(2)==0&&(v[0]!=5||Mx42Integration.Supports(Mx42Capability.UniversalSlotSix)||id is {EffectiveFamily:5,IsNone:false}))continue;
+                if(id is {Known:true,EffectiveFamily:3,IsNone:false}&&SupportsAutoCab&&v.AsSpan(1,3).SequenceEqual(AutoCabTag))continue;
+            }
             if(r.Type==0x15&&v.Length==4&&v[0]<11&&v[1]<2&&U(2)==0)continue;
             if(r.Type==5&&v.Length==12&&v[0]<11&&v[1]<13&&(!(v[0]==10&&v[1]==12)||Mx42Integration.Supports(Mx42Capability.SlotElevenParameter12))&&U(2)==0)
             {

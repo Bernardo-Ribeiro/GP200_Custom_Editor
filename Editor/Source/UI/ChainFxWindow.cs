@@ -3,6 +3,9 @@ namespace Gp200.Replica;
 internal static class ChainFx
 {
     internal const uint Series=0x58470000, Parallel=0x58460000;
+    // Custom 0.8.2 AutoCab R2 and R214 S2 share this full MXE1 profile.
+    // Neither BranchPan nor AutoCabMatch is a dedicated CHAIN+FX flag.
+    internal static bool Available(uint word,uint capabilities)=>Mode(word)!=0||capabilities==0x2FFFF;
     internal static int Length(Mx42ChainConfig c,int g)=>g switch{0=>c.Start,1=>c.Split-c.Start,2=>c.End-c.Split,3=>11-c.End,_=>-1};
     internal static bool ValidPair(int s,int r){
         int a=s>>4,b=r>>4;

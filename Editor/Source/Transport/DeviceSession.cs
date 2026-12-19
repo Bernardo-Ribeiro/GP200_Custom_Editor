@@ -36,6 +36,6 @@ internal sealed class DeviceSession
     {
         Connected=false;Format=0;Capabilities = 0; MaxChunk = 128;
         if (configuredCatalog.IsValueCreated && Catalog.IsMx42)
-        { Catalog.InvalidateMx42DeviceNames(); Catalog.ClearDeviceCabMap(); }
+        { Catalog.InvalidateMx42DeviceNames(); Catalog.ClearDeviceCabMap(); Catalog.ResetParameterLayouts(); }
     }
 }

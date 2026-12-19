@@ -40,7 +40,7 @@ public sealed class PatchSettingsWindow:Window
     readonly Func<bool> busy;
     readonly Func<string>? editStatus;
     internal bool BasicChainAvailable {get;init;}
-    internal bool LocalChainFx { get; init; }
+    internal bool ChainFxAvailable { get; init; }
     internal uint? RequestedLoopMode { get; private set; }
     internal Func<bool>? CanConfigureChainFx { get; set; }
     bool editPending;
@@ -312,8 +312,8 @@ public sealed class PatchSettingsWindow:Window
         if(catalog.IsMx42&&BasicChainAvailable){
             bool active=ChainRouting.Enabled(preset.FxLoopMode);
             uint tag=ChainFx.Mode(preset.RoutingWord(1));
-            var routing=new ComboBox{ItemsSource=active&&LocalChainFx?new[]{"Parallel","Series","CHAIN","CHAIN+FX Series","CHAIN+FX Parallel"}:new[]{"Parallel","Series","CHAIN"},
-                SelectedIndex=!active?preset.FxLoopMode:!LocalChainFx?2:tag==ChainFx.Series?3:tag==ChainFx.Parallel?4:2,
+            var routing=new ComboBox{ItemsSource=active&&ChainFxAvailable?new[]{"Parallel","Series","CHAIN","CHAIN+FX Series","CHAIN+FX Parallel"}:new[]{"Parallel","Series","CHAIN"},
+                SelectedIndex=!active?preset.FxLoopMode:!ChainFxAvailable?2:tag==ChainFx.Series?3:tag==ChainFx.Parallel?4:2,
                 Width=240,HorizontalAlignment=HorizontalAlignment.Left,IsEnabled=CanConfigureChainFx?.Invoke()==true};
             routing.SelectionChanged+=(_,_)=>{
                 if(busy()||CanConfigureChainFx?.Invoke()!=true){Render();return;}

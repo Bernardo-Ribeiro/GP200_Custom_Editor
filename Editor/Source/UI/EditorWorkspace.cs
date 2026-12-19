@@ -170,7 +170,7 @@ public sealed partial class EditorWindow
     async Task ImportWorkspace()
     {
         if(liveBusy||livePump||loadingLibrary)return;
-        if(current?.DeviceSlot is not int destination){Open();return;}
+        if(librarySource.SelectedIndex==0||live==null||current?.DeviceSlot is not int destination){Open();return;}
         var dialog=new OpenFileDialog{Filter=CatalogRuntime.Current.IsMx42?"GP-200 presets and Scenes|*.prst;*.gpscene":UiText.Filter("Presets GP-200|*.prst"),Multiselect=true};if(dialog.ShowDialog(this)!=true)return;
         try
         {
@@ -216,8 +216,8 @@ public sealed partial class EditorWindow
         algorithmHost.Children.Clear();AddMx42FamilySelector(doc);
         var filter=new TextBox{Text=algorithmFilter,Margin=new Thickness(0,10,0,8),ToolTip=UiText.T("Buscar algoritmo")};algorithmHost.Children.Add(filter);
         foreach(UIElement header in algorithmHost.Children)DockPanel.SetDock(header,Dock.Top);
-        var list=new ListBox{Tag=$"algorithm-list-{selectedModule}",DisplayMemberPath="Name",Background=PanelBrush,Foreground=TextBrush,BorderThickness=new Thickness(0),MaxHeight=490,VerticalAlignment=VerticalAlignment.Top,FontSize=12};
-        void Fill(){list.ItemsSource=InspectorAlgorithms(doc).Where(a=>a.Name.Contains(filter.Text,StringComparison.OrdinalIgnoreCase)).ToList();list.SelectedItem=catalog.Find(selectedModule,doc.GetEffect(selectedModule).Code);}
+        var list=new ListBox{Tag=$"algorithm-list-{selectedModule}",SelectedValuePath=nameof(AlgorithmInfo.Code),DisplayMemberPath="Name",Background=PanelBrush,Foreground=TextBrush,BorderThickness=new Thickness(0),MaxHeight=490,VerticalAlignment=VerticalAlignment.Top,FontSize=12};
+        void Fill(){list.ItemsSource=InspectorAlgorithms(doc).Where(a=>a.Name.Contains(filter.Text,StringComparison.OrdinalIgnoreCase)).ToList();list.SelectedValue=doc.GetEffect(selectedModule).Code;}
         int inspectorModule=selectedModule;Fill();filter.TextChanged+=(_,_)=>{algorithmFilter=filter.Text;Fill();};list.SelectionChanged+=(_,_)=>{if(ReferenceEquals(list.Parent,algorithmHost)&&selectedModule==inspectorModule&&list.SelectedItem is AlgorithmInfo choice&&current!=null){var editable=current==liveEntry&&desiredLive!=null?desiredLive:current.Document;if(choice.Code!=editable.GetEffect(inspectorModule).Code)Guard(()=>Edit(d=>d.SetAlgorithm(inspectorModule,choice)));}};algorithmHost.Children.Add(list);
         bool sameChoices=previousList!=null&&previousList.Items.Cast<AlgorithmInfo>().Select(a=>a.Code).SequenceEqual(list.Items.Cast<AlgorithmInfo>().Select(a=>a.Code));
         list.Loaded+=(_,_)=>list.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded,new Action(()=>
@@ -232,21 +232,26 @@ public sealed partial class EditorWindow
         if(current==null)return;
         var entry=current;
         var session=live;
-        var window=new PatchSettingsWindow(()=>desiredLive??entry.Document,action=>{if(current==entry)Edit(action);},catalog,()=>liveBusy||livePump,
+        var window=new PatchSettingsWindow(()=>desiredLive??(entry.LoopDraft.HasValue?entry.WorkingCopy():entry.Document),action=>{if(current==entry)Edit(action);},catalog,()=>liveBusy||livePump,
             ()=>live==session?session?.ExpressionState:null,
             async()=>live==session&&session!=null?await session.RefreshExpressionStateAsync():null,
             ()=>status.Text){Owner=this,CanConfigureChainFx=()=>current==entry&&(entry.DeviceSlot==null||session!=null&&live==session&&entry==liveEntry),
             BasicChainAvailable=(entry.DeviceSlot==null&&entry!=liveEntry)||
                 (session!=null&&entry==liveEntry&&Mx42ChainUsb.Available),
-            // MXE1 v1 has no firmware build ID or CHAIN+FX capability. Only interpret
-            // an existing tag as file format evidence for an offline document.
-            LocalChainFx=entry.DeviceSlot==null&&entry!=liveEntry&&ChainFx.Mode(entry.DisplayLoopWord)!=0};
+            ChainFxAvailable=ChainFx.Available(entry.Document.RoutingWord(1),
+                session!=null&&entry==liveEntry?Mx42Integration.Capabilities:0)};
         window.ShowDialog();
-        if(window.RequestedLoopMode is uint mode&&window.LocalChainFx&&current==entry){
-            Edit(p=>{
-                uint word=p.RoutingWord(1);
-                p.SetRoutingWord(1,mode==0?0:mode|(ChainFx.Mode(word)==0?0x2020u:word&65535));
-            });
+        if(window.RequestedLoopMode is uint mode&&window.ChainFxAvailable&&current==entry&&live==session){
+            uint word=entry.DisplayLoopWord;
+            uint desired=mode==0?0:mode|(ChainFx.Mode(word)==0?0x2020u:word&65535);
+            if(entry==liveEntry&&session!=null){
+                entry.StageEndpoint(desired);
+                RefreshLibrary();
+                status.Text=entry.LoopDraft.HasValue
+                    ?ChainText("FX Loop changed. Save to apply to the GP-200.","FX Loop modificado. Pulsa Guardar para aplicarlo a la GP-200.")
+                    :ChainText("Routing matches the preset.","El enrutado coincide con el preset.");
+            }
+            else if(entry.DeviceSlot==null)Edit(p=>p.SetRoutingWord(1,desired));
         }
         Render();
     }

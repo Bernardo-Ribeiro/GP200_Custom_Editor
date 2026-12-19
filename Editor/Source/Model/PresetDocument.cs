@@ -132,6 +132,11 @@ public sealed class PresetDocument
     public Assignment[] Quick=>Records.Where(r=>r.Type==16&&r.Length>=8).Select(r=>new Assignment(data[r.Offset+4],data[r.Offset+5],U16(r.Offset+6),0,0)).ToArray();
     public (byte Slot,uint Mask)[] Controls=>Records.Where(r=>r.Type==15&&r.Length>=12).Select(r=>(data[r.Offset+4],U32(r.Offset+8))).ToArray();
 
+    internal void SetPatchTempo(ushort tempo)
+    {
+        if(tempo is <40 or >250)throw new ArgumentOutOfRangeException(nameof(tempo));
+        SetU16(Find(2,92).Offset+6,tempo);
+    }
     public void SetGeneral(string name,int volume,int tempo)
     {
         // UI policy: printable ASCII; do not claim recovered Unicode equivalence.
@@ -212,17 +217,22 @@ public sealed class PresetDocument
         if(cabinet.HasValue)SetU32(cabinet.Value+8,algorithm.CabinetCode!.Value);
         if(clearUniversalBindings){foreach(var q in Quick.Where(x=>x.Module==module).ToArray())SetDestination(true,q.Slot,255,0,CatalogRuntime.Current);foreach(var a in Expression.Where(x=>x.Module==module).ToArray()){SetDestination(false,a.Slot,255,0,CatalogRuntime.Current);SetExpression(a.Slot,0,0);}}
     }
-    internal void SetMatchedCabinetCode(uint code)=>SetU32(Find(20,72,r=>data[r.Offset+4]==5).Offset+8,code);
-    internal void SetMatchedCabinet(AlgorithmInfo cabinet,Effect? previous=null)
+    internal void SetMatchedCabinet(AlgorithmInfo cabinet,Effect previous,Effect? readback=null)
     {
-        SetMatchedCabinetCode(cabinet.Code);
-        int offset=Find(20,72,r=>data[r.Offset+4]==5).Offset;
-        // Captured automatic AMP matching resets declared CAB controls while
-        // retaining bypass, unknown slots and assignments.
-        var requested=GetEffect(5);
+        // Stock uses fixed slot 5 and known defaults. Custom supplies the real
+        // slot and values. Keep bypass, assignments and any newer queued edits.
+        int owner=readback?.Module??5;
+        int offset=Find(20,72,r=>data[r.Offset+4]==owner).Offset;
+        var requested=GetEffect(owner);
+        SetU32(offset+8,cabinet.Code);
         foreach(var parameter in cabinet.Parameters)
-            if(previous==null||BitConverter.SingleToInt32Bits(previous.Parameters[parameter.Slot])==BitConverter.SingleToInt32Bits(requested.Parameters[parameter.Slot]))
-                SetFloat(offset+12+4*parameter.Slot,Catalog.DefaultValue(parameter.Default));
+        {
+            int slot=parameter.Slot;
+            if(BitConverter.SingleToInt32Bits(previous.Parameters[slot])!=BitConverter.SingleToInt32Bits(requested.Parameters[slot]))continue;
+            float value=readback==null?Catalog.DefaultValue(parameter.Default):readback.Parameters[slot];
+            if(!float.IsFinite(value))throw new InvalidDataException("Invalid CAB parameter.");
+            SetFloat(offset+12+4*slot,value);
+        }
     }
     public void SetLoopNode(bool returnNode,int position)
     {

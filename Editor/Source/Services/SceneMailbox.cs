@@ -6,6 +6,36 @@ namespace Gp200.Replica;
 // no automatic replay. Commands 0..10 are the existing Scene Remote mailbox.
 internal static class SceneMailbox
 {
+    // A footswitch can change the selection between toolbar refreshes.
+    // Only a left-click can toggle BASE. Capture always keeps its own command.
+    internal static async Task<(int Status,bool ReturnedToBase)> ToolbarCommand(PresetDocument preset,int command,string evidence)
+    {
+        int slot=preset.Index;
+        uint code=preset.GetEffect(10).Code;
+        if(command is <3 or >6||!Mx42Integration.Supports(Mx42Capability.SceneSnapshot|Mx42Capability.SceneBase))
+            return (await Command(slot,code,command,evidence),false);
+
+        await DeviceMidi.OperationGate.WaitAsync();
+        try
+        {
+            var state=await Mx42SceneUsb.Read();
+            if(state.Slot!=slot||state.Mode!=3)
+                throw new IOException("Preset or Scene mode changed. No recall sent.");
+            if(state.Active!=command-3)
+                return (await Command(slot,code,command,evidence,true),false);
+            if(!state.HasBase)
+                throw new IOException("BASE is unavailable for this preset configuration.");
+
+            await Mx42SceneUsb.Base(state.Revision);
+            await Mx42Integration.WaitForIdle();
+            var after=await Mx42SceneUsb.Read();
+            if(after.Slot!=slot||after.Mode!=3||after.Active!=255||!after.HasBase||!after.HasScenes)
+                throw new IOException("BASE recall was not confirmed. No command was repeated.");
+            return (5,true);
+        }
+        finally{DeviceMidi.OperationGate.Release();}
+    }
+
     internal static async Task<int> Command(int slot,uint volumeCode,int command,string? evidence,bool operationLocked=false,PresetDocument? knownActive=null)
     {
         if(slot is <0 or >255||command is <0 or >10)throw new ArgumentOutOfRangeException();

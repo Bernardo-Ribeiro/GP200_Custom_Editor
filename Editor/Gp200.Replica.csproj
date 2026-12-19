@@ -10,7 +10,7 @@
     <Authors>Goaltoday</Authors>
     <Copyright>Copyright (C) 2026 Goaltoday</Copyright>
     <PackageLicenseExpression>GPL-3.0-only</PackageLicenseExpression>
-    <InformationalVersion>R2.Stock-Custom.CleanMenus.20261030</InformationalVersion>
+    <InformationalVersion>Stock-Custom.20261219</InformationalVersion>
     <RootNamespace>Gp200.Replica</RootNamespace>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
     <SatelliteResourceLanguages>es</SatelliteResourceLanguages>

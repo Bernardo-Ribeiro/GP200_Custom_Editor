@@ -53,7 +53,9 @@ public sealed class BankService
     public async Task<PresetDocument> ActiveAsync()
     {
         using var operationContext=session.Enter();
-        await EnsureFormat();var response=await DeviceSession.Current.Read(ReadQuery.ActivePreset);Check(response);var p=PresetDocument.FromSnapshot(response.Records,format);if(Mx42ChainUsb.Available)Mx42ChainUsb.Normalize(p,await Mx42ChainUsb.Read());return p;
+        await EnsureFormat();var response=await DeviceSession.Current.Read(ReadQuery.ActivePreset);Check(response);var p=PresetDocument.FromSnapshot(response.Records,format);if(Mx42ChainUsb.Available)Mx42ChainUsb.Normalize(p,await Mx42ChainUsb.Read());
+        await session.Catalog.DiscoverParameterLayouts(p);
+        return p;
     }
     public async Task<IReadOnlyList<BankEntry>> ReadLibraryAsync(IProgress<int>? progress=null,CancellationToken cancel=default)
     {

@@ -12,7 +12,8 @@ public static class Program
             if(unknown!=null){Console.Error.WriteLine("Unsupported command-line option.");return 2;}
             UiText.Language = args.Contains("--spanish") ? "es" : args.Contains("--english") ? "en" : AppPreferences.Load().Language;
             var app = new Application();
-            app.Run(new EditorWindow(args.Where(p => p.EndsWith(".prst", StringComparison.OrdinalIgnoreCase)).ToArray(), !AppPreferences.ProfileSelectionRequired));
+            app.Run(new EditorWindow(args.Where(p => p.EndsWith(".prst", StringComparison.OrdinalIgnoreCase)||
+                p.EndsWith(".gpscene", StringComparison.OrdinalIgnoreCase)).ToArray(), !AppPreferences.ProfileSelectionRequired));
             return 0;
         }
         catch (Exception e) { UiDialogs.Show(e.Message, "GP200 Replica"); return 1; }

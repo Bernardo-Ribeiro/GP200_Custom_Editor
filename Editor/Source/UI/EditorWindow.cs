@@ -16,6 +16,7 @@ public sealed class LibraryEntry:System.ComponentModel.INotifyPropertyChanged
     public required string Path {get;init;}
     public required byte[] Original {get;set;}
     public required PresetDocument Document {get;set;}
+    internal LocalSceneFile? SceneFile {get;init;}
     public byte[]? EditingBaseline {get;set;}
     public Stack<byte[]> Undo {get;}=new();
     public Stack<byte[]> Redo {get;}=new();
@@ -54,7 +55,7 @@ public sealed class LibraryEntry:System.ComponentModel.INotifyPropertyChanged
 public sealed partial class EditorWindow:Window
 {
     static readonly Brush BackgroundBrush=Brush("#10151C"),PanelBrush=Brush("#19212C"),TextBrush=Brush("#EAF0F7"),Muted=Brush("#91A1B4"),Accent=Brush("#70E0BA");
-    readonly Catalog catalog=CatalogRuntime.Current;
+    Catalog catalog=>current?.SceneFile?.Catalog??CatalogRuntime.Current;
     readonly List<LibraryEntry> entries=[];
     readonly ListBox library=new();
     readonly TextBox search=new();
@@ -144,7 +145,7 @@ public sealed partial class EditorWindow:Window
     }
     void Open()
     {
-        var dialog=new OpenFileDialog{Filter=UiText.Filter("GP-200 preset (*.prst)|*.prst"),Multiselect=true};
+        var dialog=new OpenFileDialog{Filter=catalog.IsMx42?"GP-200 presets and Scenes|*.prst;*.gpscene":UiText.Filter("GP-200 preset (*.prst)|*.prst"),Multiselect=true};
         if(dialog.ShowDialog(this)!=true)return;
         var failures=new List<string>();
         foreach(string path in dialog.FileNames){try{Load(path);}catch(Exception e){failures.Add($"{Path.GetFileName(path)}: {e.Message}");}}
@@ -154,6 +155,13 @@ public sealed partial class EditorWindow:Window
     void Load(string path)
     {
         path=Path.GetFullPath(path);if(entries.Any(e=>StringComparer.OrdinalIgnoreCase.Equals(e.Path,path)))return;
+        if(Path.GetExtension(path).Equals(".gpscene",StringComparison.OrdinalIgnoreCase))
+        {
+            var file=new LocalSceneFile(path);
+            var document=file.Document;
+            entries.Add(new(){Path=path,Original=document.ToBytes(),Document=document,SceneFile=file});
+            return;
+        }
         byte[] data=File.ReadAllBytes(path);entries.Add(new(){Path=path,Original=data,Document=new(data)});
     }
     void OpenSnapshot(PresetDocument document)
@@ -238,7 +246,7 @@ public sealed partial class EditorWindow:Window
                 try{stored=await new BankService().ReadAsync(entry.Document.Index);}
                 finally{DeviceMidi.OperationGate.Release();}
                 if(live==session&&liveEntry==entry&&!liveBusy&&!livePump&&pendingLive==null&&
-                    entry.AcceptStoredSnapshot(stored,catalog))
+                    entry.AcceptStoredSnapshot(stored,CatalogRuntime.Current))
                 {
                     RefreshLibrary();if(current==entry)Render();
                     status.Text=UiText.T("Guardado y verificado en GP-200.");
@@ -308,7 +316,7 @@ public sealed partial class EditorWindow:Window
             var modelText=new FrameworkElementFactory(typeof(TextBlock));
             modelText.SetBinding(TextBlock.TextProperty,new System.Windows.Data.Binding("Name"));
             modelText.SetValue(TextBlock.TextWrappingProperty,TextWrapping.Wrap);
-            var choices=new ComboBox{Tag=$"chain-model-{module}",ItemsSource=catalog.ForEffect(module,effect.Code),ItemTemplate=new DataTemplate{VisualTree=modelText},SelectedItem=algorithm,Width=blockWidth,MinHeight=43,Margin=new Thickness(0,5,0,0),ToolTip=algorithm?.Name};
+            var choices=new ComboBox{Tag=$"chain-model-{module}",ItemsSource=catalog.ForEffect(module,effect.Code),ItemTemplate=new DataTemplate{VisualTree=modelText},SelectedValuePath=nameof(AlgorithmInfo.Code),SelectedValue=effect.Code,Width=blockWidth,MinHeight=43,Margin=new Thickness(0,5,0,0),ToolTip=algorithm?.Name};
             choices.SelectionChanged+=(_,_)=>{if(ReferenceEquals(block.Parent,chain)&&choices.SelectedItem is AlgorithmInfo choice&&current!=null){selectedModule=module;algorithmFilter="";var editable=current==liveEntry&&desiredLive!=null?desiredLive:current.Document;if(editable.GetEffect(module).Code!=choice.Code)Guard(()=>Edit(d=>d.SetAlgorithm(module,choice)));if(!sliderGesture)Render();else renderQueued=true;}};block.Children.Add(choices);chain.Children.Add(block);
         }
         if(!parallel)AddGap(chainPosition);
@@ -400,7 +408,10 @@ public sealed partial class EditorWindow:Window
         int module=selectedModule;
         var inputs=new TextBox[15];var visible=new System.Windows.Controls.Primitives.UniformGrid{Columns=3};
         visible.SizeChanged+=(_,e)=>visible.Columns=e.NewSize.Width<240?1:e.NewSize.Width<360?2:3;
-        for(int i=0;i<15;i++)
+        // NAM EQ keeps Output at USB word 1, but displays it after the EQ.
+        foreach(int i in algorithm is {FamilyId:11,Parameters.Count:5}
+            ? algorithm.Parameters.Select(p=>p.Slot).Concat(Enumerable.Range(5,10))
+            : Enumerable.Range(0,15))
         {
             var parameter=algorithm?.Parameters.FirstOrDefault(x=>x.Slot==i);
             inputs[i]=new TextBox{Text=effect.Parameters[i].ToString("R",CultureInfo.InvariantCulture),Tag=$"parameter-{i}",ToolTip=parameter==null?UiText.T("Parámetro conservado sin etiqueta"):UiText.T($"{parameter.Kind} · rango visual: {parameter.Range} {parameter.Unit}")};
@@ -656,11 +667,24 @@ public sealed partial class EditorWindow:Window
             finally{liveBusy=false;IsEnabled=true;}return;
         }
         string baseName=current.DeviceSnapshot?string.Concat(current.Document.Name.Select(c=>Path.GetInvalidFileNameChars().Contains(c)?'_':c)):Path.GetFileNameWithoutExtension(current.Path);
-        var dialog=new SaveFileDialog{Filter=UiText.Filter("GP-200 preset (*.prst)|*.prst"),FileName=baseName+"-replica.prst",OverwritePrompt=true,AddExtension=true};
+        var entry=current;
+        var dialog=new SaveFileDialog{Filter=entry.SceneFile!=null?"Custom preset with Scenes|*.gpscene|PRST (without Scenes)|*.prst":UiText.Filter("GP-200 preset (*.prst)|*.prst"),FileName=baseName+"-replica",OverwritePrompt=true,AddExtension=true};
         if(dialog.ShowDialog(this)!=true)return;
-        if(File.Exists(dialog.FileName))throw new IOException(UiText.T("Elige un nombre nuevo para conservar los archivos existentes."));
-        byte[] bytes=current.Document.ToBytes();using(var stream=new FileStream(dialog.FileName,FileMode.CreateNew,FileAccess.Write,FileShare.None))stream.Write(bytes);
-        status.Text=catalog.IsMx42?"MX42 current snapshot exported WITHOUT SC10/Scenes/BASE bank: "+dialog.FileName:UiText.T($"Copia exportada: {dialog.FileName}");
+        try
+        {
+            if(File.Exists(dialog.FileName))throw new IOException(UiText.T("Elige un nombre nuevo para conservar los archivos existentes."));
+            if(entry.SceneFile!=null&&dialog.FilterIndex==1)
+            {
+                if(!dialog.FileName.EndsWith(".gpscene",StringComparison.OrdinalIgnoreCase))throw new IOException("Use .gpscene for a preset with Scenes.");
+                entry.SceneFile.Export(entry.Document,dialog.FileName);
+                status.Text="Preset and Scenes exported: "+dialog.FileName;
+                return;
+            }
+            if(!dialog.FileName.EndsWith(".prst",StringComparison.OrdinalIgnoreCase))throw new IOException("Use .prst for a preset without Scenes.");
+            byte[] bytes=entry.Document.ToBytes();using(var stream=new FileStream(dialog.FileName,FileMode.CreateNew,FileAccess.Write,FileShare.None))stream.Write(bytes);
+            status.Text=catalog.IsMx42?"MX42 current snapshot exported WITHOUT SC10/Scenes/BASE bank: "+dialog.FileName:UiText.T($"Copia exportada: {dialog.FileName}");
+        }
+        catch(Exception e){status.Text=e.Message;UiDialogs.Show(this,e.Message,"Export");}
     }
 }
 

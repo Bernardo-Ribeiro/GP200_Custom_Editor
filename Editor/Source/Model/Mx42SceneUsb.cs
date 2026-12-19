@@ -8,6 +8,8 @@ public sealed class Mx42SceneSnapshot
     readonly byte[] data;
     public uint Revision=>U(SceneLayout.Revision);
     public int Slot=>(int)U(SceneLayout.Slot);
+    internal uint Key(int slot)=>U(SceneLayout.Keys+4*slot);
+    internal ushort Mask(int slot)=>BinaryPrimitives.ReadUInt16LittleEndian(data.AsSpan(SceneLayout.Ownership+2*slot));
     public int Mode=>(int)U(SceneLayout.Mode);
     public bool HasScenes=>U(SceneLayout.Presence)==15;
     public int Active=>(int)U(SceneLayout.Active);
@@ -27,7 +29,23 @@ public sealed class Mx42SceneSnapshot
     {uint c=uint.MaxValue;for(int i=0;i<p.Length;i++){c^=i>=SceneLayout.Revision&&i<SceneLayout.Revision+sizeof(uint)?(byte)0:p[i];for(int b=0;b<8;b++)c=(c>>1)^((0u-(c&1))&0xedb88320);}return ~c;}
     Mx42SceneSnapshot Changed(Action<byte[]> edit){var p=ToBytes();edit(p);Put(p,SceneLayout.Revision,Crc(p));return new(p);}
     internal Mx42SceneSnapshot WithBaseFromLive()=>Changed(p=>{Array.Copy(p,SceneLayout.LiveWords,p,SceneLayout.BaseWords,SceneLayout.SceneBytes);Put(p,SceneLayout.HasBase,1);});
-    bool SameLive(Mx42SceneSnapshot other)
+    internal Mx42SceneSnapshot PrepareRestore(PresetDocument target,Mx42SceneSnapshot current)
+    {
+        if(current.Slot!=target.Index||!data.AsSpan(SceneLayout.Identity,SceneLayout.IdentityBytes).SequenceEqual(current.data.AsSpan(SceneLayout.Identity,SceneLayout.IdentityBytes)))
+            throw new IOException("Active preset or block layout changed during Scene restore.");
+        if(SameLive(current))return this;
+        var expected=Changed(bytes=>{
+            foreach(var a in target.Expression)
+            {
+                if(a.Module>=11||a.Parameter>=15||(Mask(a.Module)&(1<<a.Parameter))==0)continue;
+                int offset=SceneLayout.LiveWords+4*(15*a.Module+a.Parameter);
+                Put(bytes,offset,current.U(offset));
+            }
+        });
+        if(!expected.SameLive(current))throw new IOException("Active blocks or parameters differ beyond EXP. Scene restore stopped. Check the destination before saving.");
+        return expected;
+    }
+    internal bool SameLive(Mx42SceneSnapshot other)
     {if(U(SceneLayout.LiveBypass)!=other.U(SceneLayout.LiveBypass))return false;for(int m=0;m<11;m++){int mask=BinaryPrimitives.ReadUInt16LittleEndian(data.AsSpan(SceneLayout.Ownership+2*m));for(int p=0;p<15;p++)if((mask&(1<<p))!=0){int off=SceneLayout.LiveWords+4*(m*15+p);if(U(off)!=other.U(off))return false;}}return true;}
     internal Mx42SceneSnapshot WithLoopRouting(uint pan,uint loop)=>Changed(p=>{
         foreach(int state in new[]{SceneLayout.LiveWords,SceneLayout.BaseWords}){
@@ -40,6 +58,30 @@ public sealed class Mx42SceneSnapshot
     internal Mx42SceneSnapshot WithoutScenes()=>Changed(p=>{Array.Clear(p,SceneLayout.FirstScene,SceneLayout.AllScenesBytes);Put(p,SceneLayout.Presence,0);Put(p,SceneLayout.Active,255);});
     internal Mx42SceneSnapshot WithLive(PresetDocument document,int active)=>Changed(p=>
     {for(int m=0;m<11;m++)for(int i=0;i<15;i++)Put(p,SceneLayout.LiveWords+4*(15*m+i),BitConverter.SingleToUInt32Bits(document.GetEffect(m).Parameters[i]));uint on=0;for(int m=0;m<11;m++)if(document.GetEffect(m).Enabled)on|=1u<<m;Put(p,SceneLayout.LiveBypass,on);Put(p,SceneLayout.Active,(uint)active);});
+    internal Mx42SceneSnapshot WithLocalEdits(PresetDocument before,PresetDocument edited)
+    {
+        var live=WithLive(edited,Active);
+        // A recall is not a capture. Preserve all A-D slots and any original
+        // differences between LIVE and BASE outside the edited words.
+        if(!HasBase||Active!=255)return live;
+        return live.Changed(p=>{
+            int offset=SceneLayout.BaseWords+SceneLayout.BypassInState;
+            uint enabled=U(offset);
+            for(int m=0;m<11;m++)
+            {
+                var a=before.GetEffect(m);var b=edited.GetEffect(m);
+                if(a.Enabled!=b.Enabled)enabled=b.Enabled?enabled|(1u<<m):enabled&~(1u<<m);
+                for(int i=0;i<15;i++)
+                {
+                    if((Mask(m)&(1<<i))==0)continue;
+                    uint value=BitConverter.SingleToUInt32Bits(b.Parameters[i]);
+                    if(value!=BitConverter.SingleToUInt32Bits(a.Parameters[i]))
+                        Put(p,SceneLayout.BaseWords+60*m+4*i,value);
+                }
+            }
+            Put(p,offset,enabled);
+        });
+    }
     internal PresetDocument ApplySceneWords(PresetDocument template,int offset)
     {
         // Archive reconstruction, not an interactive setter: preserve every raw

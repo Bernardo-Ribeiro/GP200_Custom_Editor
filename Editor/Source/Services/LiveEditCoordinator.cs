@@ -43,7 +43,17 @@ internal sealed class LiveEditCoordinator
             {
                 await Task.Delay(15);var candidate=Take()!;Validate(live,candidate);
                 sending?.Invoke();var previous=entry.Document.ToBytes();
-                var actual=await live.ApplyAsync(candidate);
+                var actual=await live.ApplyAsync(candidate,interactive:true);
+                // A gesture queued during readback still contains the previous CAB.
+                // Carry the confirmed match forward unless the user selected another CAB.
+                if(Pending is {} next&&Mx42Policy.SupportsAutoCab)
+                    for(int slot=0;slot<11;slot++)
+                    {
+                        var old=candidate.GetEffect(slot);var current=actual.GetEffect(slot);
+                        if(old.Code!=current.Code&&next.GetEffect(slot).Code==old.Code&&
+                           live.Session.Catalog.Find(slot,current.Code) is {FamilyId:5,IsNone:false} cabinet)
+                            next.SetMatchedCabinet(cabinet,old,current);
+                    }
                 Confirm(entry,actual,previous);confirmed?.Invoke();
             }
             Desired=null;
@@ -72,6 +82,8 @@ internal sealed class LiveEditCoordinator
             entry.Undo.Push(previous);
             entry.Redo.Clear();
         }
+        if(entry.LoopDraft is {} loop&&!ChainRouting.Enabled(actual.FxLoopMode))
+            entry.StageEndpoint(loop.Original);
         entry.Document = actual;
     }
 }

@@ -240,7 +240,7 @@ public sealed partial class EditorWindow
             var button=new Button{Content=icon,Height=57,Margin=new Thickness(0),Padding=new Thickness(2),Background=module==selectedModule?Brush("#1A4B4E"):Brush("#151E28"),ToolTip=$"{EffectLabel(doc,module)} · {algorithm?.Name}"};
             button.Click+=(_,_)=>{selectedModule=module;algorithmFilter="";Render();tabs.SelectedIndex=0;};block.Children.Add(button);
             var model=new FrameworkElementFactory(typeof(TextBlock));model.SetBinding(TextBlock.TextProperty,new System.Windows.Data.Binding("Name"));model.SetValue(TextBlock.TextTrimmingProperty,TextTrimming.CharacterEllipsis);
-            var choice=new ComboBox{Tag=$"chain-model-{module}",ItemsSource=catalog.ForEffect(module,effect.Code),ItemTemplate=new DataTemplate{VisualTree=model},SelectedItem=algorithm,Margin=new Thickness(0,3,0,0),MinHeight=26,ToolTip=algorithm?.Name};
+            var choice=new ComboBox{Tag=$"chain-model-{module}",ItemsSource=catalog.ForEffect(module,effect.Code),ItemTemplate=new DataTemplate{VisualTree=model},SelectedValuePath=nameof(AlgorithmInfo.Code),SelectedValue=effect.Code,Margin=new Thickness(0,3,0,0),MinHeight=26,ToolTip=algorithm?.Name};
             choice.SelectionChanged+=(_,_)=>
             {
                 if(ribbon?.Parent!=chain||choice.SelectedItem is not AlgorithmInfo next||current==null)return;
