@@ -15,7 +15,7 @@ public sealed partial class Catalog
     {
         var c = new Catalog(Path.Combine(AppContext.BaseDirectory, "Data", "algorithms.json"));
         if (p.DeviceProfile == "MX42")
-            c.ApplyMx42();
+        { c.ApplyMx42(); c.ConfigureEq(p.EqModels); }
         return c;
     }
     public void RequireParameters(int module, uint code)

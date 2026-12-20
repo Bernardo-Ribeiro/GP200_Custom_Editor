@@ -79,7 +79,7 @@ public sealed partial class EditorWindow
         var phase=new CheckBox{Content="PHASE B · invert",IsChecked=alignment.inverted,Style=(Style)FindResource("ChainToggle"),FontSize=11,Margin=new Thickness(0,0,0,4),Tag="chain-phase"};
         phase.Click+=(_,_)=>Guard(()=>Edit(d=>ChainRouting.SetAlignment(d,ChainRouting.Alignment(d).frames,phase.IsChecked==true)));sound.Children.Add(phase);
         panel.ToolTip=ChainText("BLEND: 0 = A, 50 = centre, 100 = B. ALIGN: + delays A / − delays B (stereo samples). Drag blocks between IN, A, B and OUT to change routing.","BLEND: 0 = A, 50 = centro, 100 = B. ALIGN: + retrasa A / − retrasa B (muestras estéreo). Arrastra bloques entre IN, A, B y OUT para cambiar las rutas.");
-        if(current==liveEntry&&live!=null&&live==panSession&&branchPan is {} pan&&pan.Slot==doc.Index&&Mx42Integration.Supports(Mx42Capability.BranchPan)){
+        if(!Catalog.IsPeqCode(doc.GetEffect(0).Code)&&current==liveEntry&&live!=null&&live==panSession&&branchPan is {} pan&&pan.Slot==doc.Index&&Mx42Integration.Supports(Mx42Capability.BranchPan)){
             var pans=new WrapPanel{Margin=new Thickness(0,4,0,2)};
             panel.Children.Add(pans);
             AddBranchPan(pans,current,live,pan,0);AddBranchPan(pans,current,live,pan,1);

@@ -17,6 +17,7 @@ public sealed class LibraryEntry:System.ComponentModel.INotifyPropertyChanged
     public required byte[] Original {get;set;}
     public required PresetDocument Document {get;set;}
     internal LocalSceneFile? SceneFile {get;init;}
+    internal Catalog? PresetCatalog {get;init;}
     public byte[]? EditingBaseline {get;set;}
     public Stack<byte[]> Undo {get;}=new();
     public Stack<byte[]> Redo {get;}=new();
@@ -55,7 +56,7 @@ public sealed class LibraryEntry:System.ComponentModel.INotifyPropertyChanged
 public sealed partial class EditorWindow:Window
 {
     static readonly Brush BackgroundBrush=Brush("#10151C"),PanelBrush=Brush("#19212C"),TextBrush=Brush("#EAF0F7"),Muted=Brush("#91A1B4"),Accent=Brush("#70E0BA");
-    Catalog catalog=>current?.SceneFile?.Catalog??CatalogRuntime.Current;
+    Catalog catalog=>current?.SceneFile?.Catalog??current?.PresetCatalog??CatalogRuntime.Current;
     readonly List<LibraryEntry> entries=[];
     readonly ListBox library=new();
     readonly TextBox search=new();
@@ -162,7 +163,8 @@ public sealed partial class EditorWindow:Window
             entries.Add(new(){Path=path,Original=document.ToBytes(),Document=document,SceneFile=file});
             return;
         }
-        byte[] data=File.ReadAllBytes(path);entries.Add(new(){Path=path,Original=data,Document=new(data)});
+        byte[] data=File.ReadAllBytes(path);var preset=new PresetDocument(data);
+        entries.Add(new(){Path=path,Original=data,Document=preset,PresetCatalog=Catalog.LocalChorusCatalog(preset)});
     }
     void OpenSnapshot(PresetDocument document)
     {
@@ -188,6 +190,7 @@ public sealed partial class EditorWindow:Window
         try
         {
             int target=destination??entry.Document.Index;
+            bool nativeStore=catalog.IsMx42&&target==entry.DeviceSlot&&entry.LoopDraft==null;
             var service=new BankService();var saved=await service.SaveActiveAsync(target,entry.DeviceSlot,entry.LoopDraft);
             if(target==entry.Document.Index)
             {entry.ConfirmSceneStore();entry.Original=saved.ToBytes();entry.EditingBaseline=saved.ToBytes();entry.Document=saved;live?.AcceptSnapshot(saved);}
@@ -197,7 +200,11 @@ public sealed partial class EditorWindow:Window
                 if(stored==null){stored=new LibraryEntry{Path=$"GP-200 · {BankService.Position(target)}",Original=saved.ToBytes(),Document=saved,DeviceSnapshot=true,DeviceSlot=target};entries.Add(stored);}
                 stored.Original=saved.ToBytes();stored.EditingBaseline=saved.ToBytes();stored.Document=saved;stored.Undo.Clear();stored.Redo.Clear();stored.ConfirmSceneStore();
             }
-            RefreshLibrary();Render();status.Text=UiText.T("Guardado y verificado en GP-200. ")+BankService.Position(target)+UiText.T(". Copia anterior: ")+service.LastBackupDirectory;
+            RefreshLibrary();Render();
+            string result=nativeStore
+                ?(UiText.Language=="es"?"PRST verificado. Persistencia de Scenes sin verificar hasta recargar. ":"PRST verified. Scene persistence unverified without reload. ")
+                :UiText.T("Guardado y verificado en GP-200. ");
+            status.Text=result+BankService.Position(target)+UiText.T(". Copia anterior: ")+service.LastBackupDirectory;
         }
         catch(Exception error){status.Text=error.Message;UiDialogs.Show(this,error.Message,UiText.T("Guardar GP-200"));}
         finally{liveBusy=false;IsEnabled=true;}
@@ -408,15 +415,15 @@ public sealed partial class EditorWindow:Window
         int module=selectedModule;
         var inputs=new TextBox[15];var visible=new System.Windows.Controls.Primitives.UniformGrid{Columns=3};
         visible.SizeChanged+=(_,e)=>visible.Columns=e.NewSize.Width<240?1:e.NewSize.Width<360?2:3;
-        // NAM EQ keeps Output at USB word 1, but displays it after the EQ.
-        foreach(int i in algorithm is {FamilyId:11,Parameters.Count:5}
-            ? algorithm.Parameters.Select(p=>p.Slot).Concat(Enumerable.Range(5,10))
+        // Render in display order while indexing values and edits by physical word.
+        foreach(int i in algorithm is {FamilyId:11,Parameters.Count:5} or {IsPeq:true}
+            ? algorithm.Parameters.Select(p=>p.Slot).Union(Enumerable.Range(0,15))
             : Enumerable.Range(0,15))
         {
             var parameter=algorithm?.Parameters.FirstOrDefault(x=>x.Slot==i);
-            inputs[i]=new TextBox{Text=effect.Parameters[i].ToString("R",CultureInfo.InvariantCulture),Tag=$"parameter-{i}",ToolTip=parameter==null?UiText.T("Parámetro conservado sin etiqueta"):UiText.T($"{parameter.Kind} · rango visual: {parameter.Range} {parameter.Unit}")};
+            inputs[i]=new TextBox{Text=parameter?.EditText(effect.Parameters[i])??effect.Parameters[i].ToString("R",CultureInfo.InvariantCulture),Tag=$"parameter-{i}",ToolTip=parameter==null?UiText.T("Parámetro conservado sin etiqueta"):UiText.T($"{parameter.Kind} · rango visual: {parameter.Range} {parameter.Unit}")};
             if(parameter==null)continue; // Preserve unknown values in the document without exposing internal controls.
-            var card=new StackPanel{Margin=new Thickness(4,0,4,9),IsEnabled=!(catalog.IsMx42&&current==liveEntry&&live!=null&&module==10&&i==12)};
+            var card=new StackPanel{Margin=new Thickness(4,0,4,9),IsEnabled=!(catalog.IsMx42&&current==liveEntry&&live!=null&&module==10&&i==12&&!Mx42Integration.Supports(Mx42Capability.SlotElevenParameter12))};
             var label=Text(parameter.Name,12);label.TextAlignment=TextAlignment.Center;label.Margin=new Thickness(0,0,0,2);card.Children.Add(label);
             int slot=i;
             card.ToolTip=card.IsEnabled?"Double-click to restore the default value.":"MX42 legacy USB receiver reserves this word in slot 11. Read-only control.";
@@ -447,13 +454,21 @@ public sealed partial class EditorWindow:Window
                 if(float.IsFinite(effect.Parameters[i])&&high>low&&effect.Parameters[i]>=low&&effect.Parameters[i]<=high)
                 {
                     double step=parameter.Bind>=0&&parameter.Bind<15&&effect.Parameters[parameter.Bind]>0?1:Math.Max(parameter.Number("step",1),.0001f);
-                    var slider=new RotaryKnob{Tag=$"knob-{module}-{slot}",Minimum=low,Maximum=high,Value=effect.Parameters[i],TickFrequency=step,IsSnapToTickEnabled=true,Margin=new Thickness(0,0,0,1),HorizontalAlignment=HorizontalAlignment.Center,ToolTip=parameter.Name+" · "+UiText.T("Arrastra verticalmente o usa la rueda; también puedes escribir el valor.")};
-                    slider.ValueChanged+=(_,args)=>inputs[slot].Text=((float)args.NewValue).ToString("R",CultureInfo.InvariantCulture);
+                    var slider=new RotaryKnob{Tag=$"knob-{module}-{slot}",Minimum=low,Maximum=high,Value=effect.Parameters[i],TickFrequency=step,PeqWord=parameter.IsPeq?slot:null,IsSnapToTickEnabled=true,Margin=new Thickness(0,0,0,1),HorizontalAlignment=HorizontalAlignment.Center,ToolTip=parameter.Name+" · "+UiText.T("Arrastra verticalmente o usa la rueda; también puedes escribir el valor.")};
+                    slider.ValueChanged+=(_,args)=>inputs[slot].Text=parameter.EditText((float)args.NewValue);
                     AddDelayedSlider(slider,value=>Edit(d=>d.SetParameter(module,slot,(float)value,catalog)));card.Children.Add(slider);
                 }
             }
             inputs[i].Width=56;inputs[i].Height=25;inputs[i].Padding=new Thickness(4,2,4,2);inputs[i].FontSize=11;inputs[i].VerticalContentAlignment=VerticalAlignment.Center;inputs[i].HorizontalAlignment=HorizontalAlignment.Center;inputs[i].TextAlignment=TextAlignment.Center;
-            AutoText(inputs[i],()=>Edit(d=>d.SetParameter(module,slot,ParseNumber(inputs[slot].Text),catalog)));card.Children.Add(inputs[i]);inputs[i].KeyDown+=(_,args)=>{if(args.Key==System.Windows.Input.Key.Enter)Guard(()=>Edit(d=>d.SetParameter(module,slot,ParseNumber(inputs[slot].Text),catalog)));};visible.Children.Add(card);
+            AutoText(inputs[i],()=>Edit(d=>{
+                string text=inputs[slot].Text.Trim();
+                if(parameter.IsPeq&&text==parameter.EditText(effect.Parameters[slot]))return;
+                float value=parameter.IsPeq&&slot is 0 or 13&&text.Equals("OFF",StringComparison.OrdinalIgnoreCase)
+                    ?(slot==0?19:20001):ParseNumber(text);
+                d.SetParameter(module,slot,value,catalog);
+            }));card.Children.Add(inputs[i]);
+            if(!parameter.IsPeq)inputs[i].KeyDown+=(_,args)=>{if(args.Key==System.Windows.Input.Key.Enter)Guard(()=>Edit(d=>d.SetParameter(module,slot,ParseNumber(inputs[slot].Text),catalog)));};
+            visible.Children.Add(card);
         }
         p.Children.Add(visible);
         var applyParameters=Button(UiText.T("Aplicar parámetros"),()=>{var values=inputs.Select(x=>ParseNumber(x.Text)).ToArray();Edit(d=>d.SetEffect(selectedModule,d.GetEffect(selectedModule).Enabled,values));});applyParameters.Tag="apply-parameters";applyParameters.Visibility=Visibility.Collapsed;p.Children.Add(applyParameters);
@@ -526,7 +541,7 @@ public sealed partial class EditorWindow:Window
         void RefreshParameters(ushort selected)
         {
             var algorithm=module.SelectedIndex is >=0 and <11?catalog.Find(module.SelectedIndex,current!.Document.GetEffect(module.SelectedIndex).Code):null;
-            parameter.ItemsSource=(catalog.IsMx42?(algorithm?.Parameters.Select(p=>p.Slot)??Enumerable.Empty<int>()):Enumerable.Range(0,15)).Select(i=>new ComboBoxItem{Tag=(ushort)i,Content=UiText.T($"{i} · {algorithm?.Parameters.FirstOrDefault(p=>p.Slot==i)?.Name??UiText.T("Parámetro interno")}")}).ToArray();parameter.SelectedValue=selected;
+            parameter.ItemsSource=(catalog.IsMx42?(algorithm?.Parameters.Select(algorithm.AssignmentIndex)??Enumerable.Empty<int>()):Enumerable.Range(0,15)).Select(i=>new ComboBoxItem{Tag=(ushort)i,Content=UiText.T($"{i} · {algorithm?.Assignment(i)?.Name??UiText.T("Parámetro interno")}")}).ToArray();parameter.SelectedValue=selected;
         }
         RefreshParameters(assignment.Parameter);
         bool refreshing=false;

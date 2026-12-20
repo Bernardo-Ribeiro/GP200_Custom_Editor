@@ -201,7 +201,7 @@ public sealed partial class EditorWindow
         var quickTitle=Text("Quick Access",12,FontWeights.SemiBold);quickTitle.Margin=new Thickness(0,16,0,10);patchOverview.Children.Add(quickTitle);
         foreach(var assignment in doc.Quick)
         {
-            string target=assignment.Module==12?UiText.T("Patch Tempo"):assignment.Module==11?UiText.T("Patch Volume"):assignment.Module==255?"OFF":assignment.Module<11?EffectLabel(doc,assignment.Module)+" · "+(catalog.Find(assignment.Module,doc.GetEffect(assignment.Module).Code)?.Parameters.FirstOrDefault(p=>p.Slot==assignment.Parameter)?.Name??assignment.Parameter.ToString()):"OFF";
+            string target=assignment.Module==12?UiText.T("Patch Tempo"):assignment.Module==11?UiText.T("Patch Volume"):assignment.Module==255?"OFF":assignment.Module<11?EffectLabel(doc,assignment.Module)+" · "+(catalog.Find(assignment.Module,doc.GetEffect(assignment.Module).Code)?.Assignment(assignment.Parameter)?.Name??assignment.Parameter.ToString()):"OFF";
             var line=Text($"{assignment.Slot+1}  {target}",11);line.Margin=new Thickness(0,0,0,8);patchOverview.Children.Add(line);
         }
         ScrollViewer? ListScroll(DependencyObject node)
@@ -239,7 +239,7 @@ public sealed partial class EditorWindow
             BasicChainAvailable=(entry.DeviceSlot==null&&entry!=liveEntry)||
                 (session!=null&&entry==liveEntry&&Mx42ChainUsb.Available),
             ChainFxAvailable=ChainFx.Available(entry.Document.RoutingWord(1),
-                session!=null&&entry==liveEntry?Mx42Integration.Capabilities:0)};
+                session!=null&&entry==liveEntry&&session.Session.ChainFxObserved)};
         window.ShowDialog();
         if(window.RequestedLoopMode is uint mode&&window.ChainFxAvailable&&current==entry&&live==session){
             uint word=entry.DisplayLoopWord;

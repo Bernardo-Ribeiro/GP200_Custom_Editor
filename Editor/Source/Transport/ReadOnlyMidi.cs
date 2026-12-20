@@ -88,9 +88,17 @@ public static class ReadOnlyMidi
         if(query==ReadQuery.Identity)return records.Count==1&&records[0].Type==0x2001&&records[0].Value.Length==4;
         if(query==ReadQuery.State)return records.Any(r=>r.Type==0x1007&&r.Value.Length==72)&&records.Any(r=>r.Type==0x1004&&r.Value.Length==124);
         var context=records.SingleOrDefault(r=>r.Type==0&&r.Value.Length==4);var general=records.SingleOrDefault(r=>r.Type==2&&r.Value.Length==88);
-        if(context==null||general==null||records.Count(r=>r.Type==20&&r.Value.Length==68)!=11)return false;
+        var routing=records.SingleOrDefault(r=>r.Type==8&&r.Value.Length==16);
+        if(context==null||general==null||routing==null)return false;
+        int owners=0;
+        foreach(var block in records.Where(r=>r.Type==20)){
+            if(block.Value.Length!=68||block.Value[0]>=11||(owners&(1<<block.Value[0]))!=0)return false;
+            owners|=1<<block.Value[0];
+        }
+        if(owners!=0x7ff)return false;
         return System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(context.Value)==(query==ReadQuery.ActivePreset?0:1)&&
-            (query!=ReadQuery.SavedPreset||System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(general.Value)==slot);
+            (query!=ReadQuery.SavedPreset||(BitConverter.ToUInt16(context.Value,2)==slot&&
+                BitConverter.ToUInt16(general.Value)==slot&&BitConverter.ToUInt16(routing.Value)==slot));
     }
     internal static async Task<DeviceResponse> ExchangeInternalAsync(byte command,IReadOnlyList<WireRecord> records,Func<IReadOnlyList<WireRecord>,bool>? match,int timeoutMs)
     {
@@ -224,11 +232,14 @@ public static class ReadOnlyMidi
         {
             if(value>=0xf8)continue; // MIDI realtime may be interleaved inside SysEx.
             if(value==0xf0){frame.Clear();frame.Add(value);inside=true;continue;}
-            if(!inside)continue;frame.Add(value);if(value!=0xf7)continue;inside=false;
+            if(!inside)continue;
+            if(frame.Count>=14+2*16383){inside=false;pending.Clear();expected=0;continue;}
+            frame.Add(value);if(value!=0xf7)continue;inside=false;
             try
             {
-                byte[] bytes=frame.ToArray();var part=Protocol.Decode(bytes);
-                if(part.Offset==0){pending.Clear();expected=0;}
+                byte[] bytes=frame.ToArray();
+                if(!Protocol.IsGpFrame(bytes)||bytes[8]!=0x12)continue;
+                var part=Protocol.Decode(bytes);
                 if(part.Offset!=expected){pending.Clear();expected=0;continue;}
                 pending.Add(bytes);expected+=part.Payload.Length;
                 if(expected==part.Total){_=Protocol.Reassemble(pending);completed.Add(pending.ToArray());pending.Clear();expected=0;}

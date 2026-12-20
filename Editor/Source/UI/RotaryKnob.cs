@@ -9,6 +9,7 @@ namespace Gp200.Replica;
 public sealed class RotaryKnob:RangeBase
 {
     public double TickFrequency {get;set;}=1;
+    internal int? PeqWord {get;init;}
     public bool IsSnapToTickEnabled {get;set;}=true;
     Point origin;double initial;bool dragging;
     static readonly Brush Ring=new SolidColorBrush(Color.FromRgb(55,67,79)),Accent=new SolidColorBrush(Color.FromRgb(49,216,202));
@@ -19,12 +20,20 @@ public sealed class RotaryKnob:RangeBase
     }
     internal double Constrain(double value)
     {
-        if(IsSnapToTickEnabled&&TickFrequency>0)value=Minimum+Math.Round((value-Minimum)/TickFrequency)*TickFrequency;
+        if(IsSnapToTickEnabled&&TickFrequency>0){
+            double start=PeqWord.HasValue?(dragging?initial:Value):Minimum;
+            value=start+Math.Round((value-start)/TickFrequency)*TickFrequency;
+        }
         return Math.Clamp(value,Minimum,Maximum);
     }
     internal void BeginDrag(Point point){origin=point;initial=Value;dragging=true;}
     internal void DragTo(Point point)
     {
+        if(dragging&&PeqWord is int word){
+            int d=(int)(origin.Y-point.Y+(point.X-origin.X)*.25);
+            if(d!=0){Value=Catalog.PeqStep(word,Value,d);origin=point;}
+            return;
+        }
         if(dragging)Value=Constrain(initial+(origin.Y-point.Y+(point.X-origin.X)*.25)*(Maximum-Minimum)/180);
     }
     internal void EndDrag()=>dragging=false;
@@ -32,7 +41,7 @@ public sealed class RotaryKnob:RangeBase
     protected override void OnMouseMove(MouseEventArgs e){if(!dragging)return;DragTo(e.GetPosition(this));e.Handled=true;}
     protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e){EndDrag();ReleaseMouseCapture();e.Handled=true;}
     protected override void OnLostMouseCapture(MouseEventArgs e){dragging=false;base.OnLostMouseCapture(e);}
-    protected override void OnMouseWheel(MouseWheelEventArgs e){Value=Constrain(Value+Math.Sign(e.Delta)*(TickFrequency>0?TickFrequency:1));e.Handled=true;}
+    protected override void OnMouseWheel(MouseWheelEventArgs e){Value=PeqWord is int word?Catalog.PeqStep(word,Value,Math.Abs(e.Delta)<120?Math.Sign(e.Delta):e.Delta/120):Constrain(Value+Math.Sign(e.Delta)*(TickFrequency>0?TickFrequency:1));e.Handled=true;}
     protected override void OnKeyDown(KeyEventArgs e)
     {
         double step=TickFrequency>0?TickFrequency:1;

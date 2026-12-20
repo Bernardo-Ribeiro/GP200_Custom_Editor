@@ -11,7 +11,10 @@ public static class PresetComparison
         foreach(var group in active.Expression.Concat(stored.Expression).Where(a=>a.Module<11&&a.Parameter<15).GroupBy(a=>a.Module))
         {
             var current=adjusted.GetEffect(group.Key);var saved=stored.GetEffect(group.Key);if(current.Code!=saved.Code)continue;
-            var values=(float[])current.Parameters.Clone();foreach(var a in group)if(float.IsFinite(saved.Parameters[a.Parameter]))values[a.Parameter]=saved.Parameters[a.Parameter];
+            var values=(float[])current.Parameters.Clone();foreach(var a in group){
+                int word=active.AssignmentWord(group.Key,a.Parameter,catalog);
+                if(float.IsFinite(saved.Parameters[word]))values[word]=saved.Parameters[word];
+            }
             adjusted.SetEffect(group.Key,current.Enabled,values);
         }
         return EquivalentFunctional(adjusted,stored,catalog);

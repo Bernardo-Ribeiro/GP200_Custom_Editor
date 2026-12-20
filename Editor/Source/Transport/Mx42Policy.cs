@@ -81,7 +81,7 @@ internal static class Mx42Policy
                 if(id is {Known:true,EffectiveFamily:3,IsNone:false}&&SupportsAutoCab&&v.AsSpan(1,3).SequenceEqual(AutoCabTag))continue;
             }
             if(r.Type==0x15&&v.Length==4&&v[0]<11&&v[1]<2&&U(2)==0)continue;
-            if(r.Type==5&&v.Length==12&&v[0]<11&&v[1]<13&&(!(v[0]==10&&v[1]==12)||Mx42Integration.Supports(Mx42Capability.SlotElevenParameter12))&&U(2)==0)
+            if(r.Type==5&&v.Length==12&&v[0]<11&&v[1]<(v[0]==10?13:15)&&(!(v[0]==10&&v[1]==12)||Mx42Integration.Supports(Mx42Capability.SlotElevenParameter12))&&U(2)==0)
             {
                 var code=BinaryPrimitives.ReadUInt32LittleEndian(v.AsSpan(4));var id=catalog.Identity(v[0],code);float value=BinaryPrimitives.ReadSingleLittleEndian(v.AsSpan(8));
                 if(float.IsFinite(value)&&(catalog.Find(v[0],code)?.Parameters.Any(p=>p.Slot==v[1])==true||id is {Known:true,IsNone:true}&&v[1]==0&&value>=0&&value<=11&&value==MathF.Truncate(value)))continue;

@@ -32,7 +32,7 @@ public sealed class LiveEditing
         var active=await session.Read(ReadQuery.ActivePreset);Check(active);
         var settings=new DeviceSettings(state.Records);
         var document=PresetDocument.FromSnapshot(active.Records,format);if(Mx42ChainUsb.Available)Mx42ChainUsb.Normalize(document,await Mx42ChainUsb.Read());
-        await SharedCatalog.DiscoverParameterLayouts(document);
+        await session.ObserveActive(document);
         session.Format=format;session.Connected=true;
         return new(document,format,session){AutoCabinetMatch=settings.Global(36)!=0,operatingSettings=settings};
         }
@@ -95,7 +95,7 @@ public sealed class LiveEditing
             if(!IsConnected||!Mx42Integration.Supports(Mx42Capability.BranchPan))throw new IOException("Pan A/B unavailable.");
             var ack=BranchPan.Decode(await Mx42Integration.Request(1,3,payload:[(byte)slot,(byte)branch,unchecked((byte)value),0]));
             var actual=BranchPan.Decode(await Mx42Integration.Request(1,2));
-            if(ack.Slot!=slot||actual.Slot!=slot||(branch==0?ack.A:ack.B)!=value||(branch==0?actual.A:actual.B)!=value)
+            if(ack!=actual||actual.Slot!=slot||(branch==0?actual.A:actual.B)!=value)
                 throw new IOException("Pan A/B could not be confirmed.");
             return actual;
         }finally{DeviceMidi.OperationGate.Release();}
@@ -104,7 +104,7 @@ public sealed class LiveEditing
     {
         var p=PresetDocument.FromSnapshot(response.Records,format);
         if(Mx42ChainUsb.Available)Mx42ChainUsb.Normalize(p,await Mx42ChainUsb.Read());
-        await SharedCatalog.DiscoverParameterLayouts(p);
+        await session.ObserveActive(p);
         return p;
     }
     public void AcceptSnapshot(PresetDocument document)=>Baseline=document;

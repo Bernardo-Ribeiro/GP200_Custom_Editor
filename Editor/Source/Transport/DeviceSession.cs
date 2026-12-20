@@ -14,6 +14,13 @@ internal sealed class DeviceSession
     internal uint Capabilities;
     internal int MaxChunk = 128;
     internal bool UniversalObserved;
+    internal bool ChainFxObserved {get;private set;}
+    internal async Task ObserveActive(PresetDocument active)
+    {
+        if(Catalog.IsMx42&&ChainRouting.Enabled(active.FxLoopMode)&&ChainFx.Mode(active.RoutingWord(1))!=0)
+            ChainFxObserved=true;
+        await Catalog.DiscoverParameterLayouts(active);
+    }
     internal DeviceSession()
     {
         configuredCatalog = new(() => Gp200.Replica.Catalog.Configured(AppPreferences.Load()));
@@ -34,7 +41,7 @@ internal sealed class DeviceSession
     }
     internal void Reset()
     {
-        Connected=false;Format=0;Capabilities = 0; MaxChunk = 128;
+        Connected=false;ChainFxObserved=false;Format=0;Capabilities = 0; MaxChunk = 128;
         if (configuredCatalog.IsValueCreated && Catalog.IsMx42)
         { Catalog.InvalidateMx42DeviceNames(); Catalog.ClearDeviceCabMap(); Catalog.ResetParameterLayouts(); }
     }

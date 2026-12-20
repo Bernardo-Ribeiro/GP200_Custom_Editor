@@ -122,6 +122,12 @@ internal sealed partial class DrumLive
             int changed = Enumerable.Range(0, Count).Count(i =>
                 !wanted.AsSpan(i * Capacity, Capacity).SequenceEqual(old.AsSpan(i * Capacity, Capacity)));
             if (!confirm(changed)) return false;
+            Directory.CreateDirectory(AppPaths.Backups);
+            File.WriteAllBytes(Path.Combine(AppPaths.Backups, $"drums-{DateTime.UtcNow:yyyyMMdd-HHmmss}-{Guid.NewGuid():N}.bin"), old);
+            var fresh = await BankInfo();
+            if (fresh.Arg1 != 1) throw new IOException(StopFirst);
+            if (fresh.Revision != info.Revision || fresh.Arg0 != info.Arg0)
+                throw new IOException(L("Bank changed before upload.", "El banco cambió antes de la carga."));
             uint crc = Crc32.Compute(wanted), g = info.Revision;
             var begin = await Mx42Integration.Request(Service, Begin, g, crc);
             CheckBankReply(begin, begin.Revision == g && begin.Arg0 == 0 && begin.Arg1 != 0 && begin.Payload.Length == 0);

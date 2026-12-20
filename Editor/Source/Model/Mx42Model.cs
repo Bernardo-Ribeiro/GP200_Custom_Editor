@@ -18,7 +18,7 @@ public sealed partial class Catalog
     uint[] mxCabBaseline=[];
     readonly Dictionary<uint,uint> mxObservedCabSceneKeys=[];
     internal bool HasMx42DeviceCabMap {get;private set;}
-    public string[] Mx42NamLabels {get;private set;}=Enumerable.Range(1,32).Select(i=>$"NAM {i:00} · installed name unknown").ToArray();
+    public string[] Mx42NamLabels {get;private set;}=Enumerable.Range(1,32).Select(i=>$"NAM {i:00} Â· installed name unknown").ToArray();
     internal const string MxBaseHash="533e11db06afd16950a57df710e85537626551fca84040c7db09d3c58e8514e8";
     public static readonly string[] FamilyNames=[..PresetDocument.Modules,"NAM"];
     internal void ApplyMx42()
@@ -32,7 +32,7 @@ public sealed partial class Catalog
         {
             int f=a.GetProperty("family").GetInt32(),i=a.GetProperty("ordinal").GetInt32();
             if(f is <0 or >11||i<0||i>=mxCounts[f])throw new InvalidDataException("Invalid universal algorithm identity.");
-            var parameters=a.GetProperty("parameters").EnumerateArray().Select(p=>new ParameterInfo(p.GetProperty("index").GetInt32(),p.GetProperty("name").GetString()!,p.GetProperty("kind").GetString()!,p.GetProperty("unit").GetString()!,p.GetProperty("min").ToString()+" … "+p.GetProperty("max"),p.GetProperty("default").GetSingle().ToString("R",CultureInfo.InvariantCulture)){
+            var parameters=a.GetProperty("parameters").EnumerateArray().Select(p=>new ParameterInfo(p.GetProperty("index").GetInt32(),p.GetProperty("name").GetString()!,p.GetProperty("kind").GetString()!,p.GetProperty("unit").GetString()!,p.GetProperty("min").ToString()+" â€¦ "+p.GetProperty("max"),p.GetProperty("default").GetSingle().ToString("R",CultureInfo.InvariantCulture)){
                 Attributes=p.GetProperty("attributes").EnumerateObject().ToDictionary(x=>x.Name,x=>x.Value.GetString()!),
                 Menus=p.GetProperty("menus").EnumerateArray().Select(m=>new ParameterMenu(m.GetProperty("Name").GetString()!,m.GetProperty("Value").GetSingle())).ToArray()
             }).ToArray();
@@ -44,7 +44,7 @@ public sealed partial class Catalog
         foreach(uint id in mxCabBaseline)mxCabTemplates.Add(id,mxAlgorithms[(5,Array.IndexOf(mxCabBaseline,id))]);
         Profile=EditorProfile.MX42;
         FirmwareHash="MX42-catalog-"+Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory,"Data","mx42-catalog.json"))));
-        ProfileStatus="MX42 · selected locally, not discovered by USB · native live editing · protocol limits apply · NAM installed names unknown";
+        ProfileStatus="MX42 Â· selected locally, not discovered by USB Â· native live editing Â· protocol limits apply Â· NAM installed names unknown";
     }
     public EffectIdentity Identity(int slot,uint code)
     {
@@ -55,51 +55,95 @@ public sealed partial class Catalog
         if(prefix is >=0xe5 and <=0xe9)
         {
             int f=(int)((code>>16)&15),i=(int)(code&65535);bool ok=(code&0x00f00000)==0&&f<12&&i<=mxCounts[f];
+            i=EqOrdinal(f,i);
             return new(slot,f,i,code,ok&&i==mxCounts[f],ok);
         }
         foreach(var pair in mxAlgorithms.Where(x=>x.Key.family==slot))if(pair.Value.Code==code)return new(slot,slot,pair.Key.ordinal,code,false,true);
         return new(slot,-1,-1,code,false,false);
     }
-    // R214 revisions share the same USB flags. Learn only these two exact
-    // layouts from the connected device, never from an imported file.
-    bool? namEq, stereoIn;
-    internal void ResetParameterLayouts(){namEq=stereoIn=null;}
+    // R214, GB and CM share the USB flags. Learn each MOD ordinal separately.
+    // MOD order: A, G, C, B, M. The ACS4 marker follows the selector.
+    internal const uint StereoStamp=0x41435334;
+    static readonly int[] stereoSlots=[4,4,1,4,7];
+    readonly bool?[] stereoIn=new bool?[stereoSlots.Length];
+    bool? namEq;
+    internal void ResetParameterLayouts(){if(IsMx42)SetEq(configuredEq);namEq=null;Array.Clear(stereoIn);}
     static readonly ParameterInfo stereoSwitch=new(4,"Stereo In","Switch","","0 … 1","0")
     {
         Attributes=new Dictionary<string,string>{{"Min","0"},{"Max","1"},{"step","1"}},
         Menus=[new("OFF",0),new("ON",1)]
     };
+    static bool Chorus(EffectIdentity id)=>id is {Known:true,IsNone:false,EffectiveFamily:7,Ordinal:>=0}&&id.Ordinal<stereoSlots.Length;
+    internal bool NeedsChorusDiscovery(int slot,uint code)
+    {
+        var id=Identity(slot,code);
+        return Chorus(id)&&!stereoIn[id.Ordinal].HasValue;
+    }
+    // A standalone PRST has no Scene masks. Keep file markers local to that document.
+    internal static Catalog? LocalChorusCatalog(PresetDocument preset)
+    {
+        var current=CatalogRuntime.Current;
+        if(!current.IsMx42)return null;
+        Catalog? local=null;
+        for(int slot=0;slot<11;slot++)
+        {
+            var effect=preset.GetEffect(slot);
+            var id=current.Identity(slot,effect.Code);
+            if(!Chorus(id))continue;
+            int index=stereoSlots[id.Ordinal];
+            if(BitConverter.SingleToUInt32Bits(effect.Parameters[index+1])!=StereoStamp)continue;
+            local??=Configured(AppPreferences.Load());
+            local.stereoIn[id.Ordinal]=true;
+        }
+        return local;
+    }
     internal async Task DiscoverParameterLayouts(PresetDocument active)
     {
-        if(!IsMx42||!Mx42Integration.Supports(Mx42Capability.SceneSnapshot)||
-           (namEq.HasValue&&stereoIn.HasValue))return;
-        Mx42SceneSnapshot? snapshot=null;
-        bool? eq=namEq,stereo=stereoIn;
+        if(!IsMx42||!Mx42Integration.Supports(Mx42Capability.SceneSnapshot))return;
+        for(int slot=0;slot<11;slot++)
+        {
+            uint code=active.GetEffect(slot).Code;
+            if((EqModels==0&&UniversalEq(code,6))||(EqModels!=7&&IsPeqCode(code))){
+                ObserveLayouts(active,await Mx42SceneUsb.Read());
+                return;
+            }
+            var id=Identity(slot,code);
+            if(!id.Known||id.IsNone)continue;
+            bool unknownNam=id.EffectiveFamily==11&&!namEq.HasValue;
+            if(unknownNam||(Chorus(id)&&!stereoIn[id.Ordinal].HasValue))
+            {
+                ObserveLayouts(active,await Mx42SceneUsb.Read());
+                return;
+            }
+        }
+    }
+    void ObserveLayouts(PresetDocument active,Mx42SceneSnapshot snapshot,bool file=false)
+    {
+        if(snapshot.Slot!=active.Index)throw new IOException("Active preset changed during effect discovery.");
+        int models=DetectEq(active,snapshot,file);
+        var stereo=(bool?[])stereoIn.Clone();
+        var eq=namEq;
         for(int slot=0;slot<11;slot++)
         {
             var effect=active.GetEffect(slot);
             var id=Identity(slot,effect.Code);
             if(!id.Known||id.IsNone)continue;
             bool nam=id.EffectiveFamily==11;
-            if(nam?namEq.HasValue:stereoIn.HasValue||id.EffectiveFamily!=7||id.Ordinal!=0)continue;
-            snapshot??=await Mx42SceneUsb.Read();
-            if(snapshot.Slot!=active.Index||snapshot.Key(slot)!=((uint)id.EffectiveFamily<<24|(uint)id.Ordinal))
-                throw new IOException("Active preset changed during effect discovery. Read the GP-200 again.");
-            bool extended=ExtendedLayout(effect,snapshot,nam,nam?eq:stereo);
-            if(nam)eq=extended;else stereo=extended;
+            if(!nam&&!Chorus(id))continue;
+            if(snapshot.Key(slot)!=((uint)id.EffectiveFamily<<24|(uint)id.Ordinal))
+                throw new IOException("Scene identity changed during effect discovery. Read the GP-200 again.");
+            int count=nam?2:stereoSlots[id.Ordinal];
+            int chain=slot==10?SceneLayout.ChainMask:0;
+            int mask=snapshot.Mask(slot);
+            bool extended=mask==(chain|((1<<(nam?5:count+1))-1));
+            bool? known=nam?eq:stereo[id.Ordinal];
+            if((!extended&&mask!=(chain|((1<<count)-1)))||
+               (nam&&extended&&BitConverter.SingleToUInt32Bits(effect.Parameters[5])!=0x45514e31u)||
+               (known.HasValue&&known!=extended))
+                throw new InvalidDataException($"Unsupported Scene mask 0x{mask:X4} in slot {slot+1}.");
+            if(nam)eq=extended;else stereo[id.Ordinal]=extended;
         }
-        namEq=eq;stereoIn=stereo;
-    }
-    static bool ExtendedLayout(Effect effect,Mx42SceneSnapshot snapshot,bool nam,bool? known)
-    {
-        int slot=effect.Module,chain=slot==10?SceneLayout.ChainMask:0;
-        int mask=snapshot.Mask(slot);
-        bool extended=mask==(chain|31);
-        if((!extended&&mask!=(chain|(nam?3:15)))||
-           (nam&&extended&&BitConverter.SingleToUInt32Bits(effect.Parameters[5])!=0x45514e31u)||
-           (known.HasValue&&known!=extended))
-            throw new InvalidDataException($"Unsupported Scene mask 0x{mask:X4} in slot {slot+1}.");
-        return extended;
+        SetEq(models);namEq=eq;stereo.CopyTo(stereoIn,0);
     }
 
     // Only called on a private file catalog. R214 S2 NOR table at 0x5C81A8,
@@ -115,14 +159,7 @@ public sealed partial class Catalog
         int legacy=Array.IndexOf(mxCabBaseline,cab);
         if(legacy<0||legacy>=cabOrder.Length||cabOrder[legacy]==legacy||snapshot.Key(5)!=(0x05000000u|(uint)legacy))
             ApplyMx42CabMap(cabOrder.Select(i=>mxCabBaseline[i]).Concat(mxCabBaseline.Skip(cabOrder.Length)).ToArray());
-        for(int slot=0;slot<11;slot++)
-        {
-            var effect=live.GetEffect(slot);
-            var id=Identity(slot,effect.Code);
-            if(!id.Known||id.IsNone)continue;
-            if(id.EffectiveFamily==11)namEq=ExtendedLayout(effect,snapshot,true,namEq);
-            if(id.EffectiveFamily==7&&id.Ordinal==0)stereoIn=ExtendedLayout(effect,snapshot,false,stereoIn);
-        }
+        ObserveLayouts(live,snapshot,true);
     }
     internal int SceneMask(int slot,uint code)
     {
@@ -135,6 +172,7 @@ public sealed partial class Catalog
     {
         var id=Identity(slot,code);if(!id.Known)return null;
         var algorithm=id.IsNone?new AlgorithmInfo(FamilyNames[id.EffectiveFamily],code,"NONE",[],null){ResourceName="NONE"}:mxAlgorithms[(id.EffectiveFamily,id.Ordinal)];
+        if(id is {EffectiveFamily:6,Ordinal:6,IsNone:false}&&slot==10)algorithm=peqVol;
         if(id.EffectiveFamily==11&&!id.IsNone)
         {
             algorithm=algorithm with{Name=Mx42NamLabels[id.Ordinal]};
@@ -144,8 +182,11 @@ public sealed partial class Catalog
                 algorithm=algorithm with{Parameters=[input,input with{Slot=2,Name="Bass"},input with{Slot=3,Name="Middle"},input with{Slot=4,Name="Treble"},algorithm.Parameters[1]]};
             }
         }
-        if(stereoIn==true&&id.EffectiveFamily==7&&id.Ordinal==0)
-            algorithm=algorithm with{Parameters=[..algorithm.Parameters,stereoSwitch]};
+        if(Chorus(id)&&stereoIn[id.Ordinal]==true)
+        {
+            int index=stereoSlots[id.Ordinal];
+            algorithm=algorithm with{Parameters=[..algorithm.Parameters,stereoSwitch with{Slot=index}],StereoSlot=index};
+        }
         return algorithm with{Code=code,PhysicalSlot=slot,FamilyId=id.EffectiveFamily,Ordinal=id.Ordinal,IsNone=id.IsNone};
     }
     public AlgorithmInfo[] ForFamily(int slot,int family)
@@ -158,7 +199,7 @@ public sealed partial class Catalog
     {
         if(!IsMx42||slot is <0 or >10||family is <0 or >11||ordinal<0||ordinal>mxCounts[family])throw new ArgumentOutOfRangeException();
         if(family==11)return 0xea0b0000u|(uint)ordinal;
-        return family==slot&&ordinal<mxCounts[family]?mxAlgorithms[(family,ordinal)].Code:0xe9000000u|((uint)family<<16)|(uint)ordinal;
+        return family==slot&&ordinal<mxCounts[family]?mxAlgorithms[(family,ordinal)].Code:0xe9000000u|((uint)family<<16)|(uint)EqOrdinal(family,ordinal);
     }
     public AlgorithmInfo[] ForEffect(int slot,uint code)=>IsMx42&&Identity(slot,code) is {Known:true} id?ForFamily(slot,id.EffectiveFamily):ForModule(slot);
     public string FamilyLabel(int slot,uint code)=>IsMx42?(Identity(slot,code) is {Known:true} id?FamilyNames[id.EffectiveFamily]:"UNKNOWN"):PresetDocument.Modules[slot];
@@ -166,7 +207,7 @@ public sealed partial class Catalog
     internal void InvalidateMx42DeviceNames()
     {
         if(!IsMx42)return;
-        Mx42NamLabels=Enumerable.Range(1,32).Select(i=>$"NAM {i:00} · installed name unknown").ToArray();
+        Mx42NamLabels=Enumerable.Range(1,32).Select(i=>$"NAM {i:00} Â· installed name unknown").ToArray();
     }
     internal void AcceptMx42DeviceNames(string[] labels)
     {
@@ -198,6 +239,7 @@ public sealed partial class Catalog
     internal uint SceneKeyForIdentity(int slot,uint code)
     {
         var id=Identity(slot,code);if(!id.Known)throw new InvalidDataException("Unknown MX42 identity in Scene context.");
+        if(EqModels==0&&UniversalEq(code,6))throw new InvalidDataException("Confirm the EQ catalog before restoring Scenes.");
         if(!HasMx42DeviceCabMap&&slot==5&&id.EffectiveFamily==5&&!id.IsNone&&(code>>24)==0x0a)
         {
             if(mxObservedCabSceneKeys.TryGetValue(code,out uint observed))return observed;

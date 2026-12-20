@@ -26,6 +26,35 @@ internal sealed class LocalSceneFile
         Catalog.ConfigureSceneFile(new(raw.LivePreset),new(raw.Snapshot));
         envelope=wrapped;
     }
+    internal ScenePresetBundle ForDevice()
+    {
+        var target=CatalogRuntime.Current;
+        var doc=Document;
+        var source=new Mx42SceneSnapshot(bundle.Snapshot);
+        var adapted=source;
+        for(int m=0;m<11;m++)
+        {
+            uint code=doc.GetEffect(m).Code;
+            if(Catalog.IsPeqCode(code)&&target.EqModels!=7)
+                throw new InvalidDataException("Parametric EQ requires a confirmed seven-model EQ profile. No write sent.");
+            if(Catalog.UniversalEq(code,6)){
+                if(target.EqModels==0)throw new InvalidDataException("Confirm the EQ catalog in Settings > Device profile before importing EQ NONE.");
+                if(target.EqModels!=Catalog.EqModels)adapted=adapted.WithEqNone(m,target.EqModels);
+            }
+            var fileSlot=Catalog.Find(m,code)?.StereoSlot;
+            var device=target.Find(m,code);
+            if(DeviceSession.Current.Connected&&target.NeedsChorusDiscovery(m,code))
+                throw new InvalidDataException($"Read a preset with {device?.Name} on the GP-200 first to confirm Stereo In support. No write sent.");
+            if(fileSlot==device?.StereoSlot)continue;
+            if(fileSlot.HasValue||device?.StereoSlot is not int index)
+                throw new InvalidDataException($"Stereo In is not confirmed for block {m+1}. Read a preset using this chorus on the GP-200 before importing.");
+            adapted=adapted.AddStereoInput(m,index);
+        }
+        // Wrap validates the resulting masks, capacity and identities against
+        // the connected device. The validated source file is never rewritten.
+        return ScenePresetBundle.Wrap(adapted==source?bundle:
+            Mx42PresetBundle.Create(adapted.ApplySceneWords(doc,SceneLayout.LiveWords),adapted));
+    }
     internal void Export(PresetDocument document,string path)
     {
         using var scope=context.Enter();

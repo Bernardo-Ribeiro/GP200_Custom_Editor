@@ -16,8 +16,7 @@ public sealed record ScenePresetBundle(string Schema,string FirmwareHash,byte[] 
     public void Save(string path){Validate();File.WriteAllText(path,JsonSerializer.Serialize(this,new JsonSerializerOptions{WriteIndented=true}));}
     public static ScenePresetBundle Load(string path)
     {
-        if(new FileInfo(path).Length>128*1024)throw new InvalidDataException("Scene file exceeds 128 KiB.");
-        return Parse(File.ReadAllText(path));
+        return new LocalSceneFile(path).ForDevice();
     }
     internal static ScenePresetBundle Parse(string text,LocalSceneFile? local=null)
     {

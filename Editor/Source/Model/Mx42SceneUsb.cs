@@ -8,6 +8,11 @@ public sealed class Mx42SceneSnapshot
     readonly byte[] data;
     public uint Revision=>U(SceneLayout.Revision);
     public int Slot=>(int)U(SceneLayout.Slot);
+    internal int Ordinal(int slot)=>data[SceneLayout.Identity+slot];
+    internal Mx42SceneSnapshot WithEqNone(int slot,int models)=>Changed(p=>{
+        p[SceneLayout.Identity+slot]=(byte)models;
+        Put(p,SceneLayout.Keys+4*slot,0x06000000u|(uint)models);
+    });
     internal uint Key(int slot)=>U(SceneLayout.Keys+4*slot);
     internal ushort Mask(int slot)=>BinaryPrimitives.ReadUInt16LittleEndian(data.AsSpan(SceneLayout.Ownership+2*slot));
     public int Mode=>(int)U(SceneLayout.Mode);
@@ -29,16 +34,34 @@ public sealed class Mx42SceneSnapshot
     {uint c=uint.MaxValue;for(int i=0;i<p.Length;i++){c^=i>=SceneLayout.Revision&&i<SceneLayout.Revision+sizeof(uint)?(byte)0:p[i];for(int b=0;b<8;b++)c=(c>>1)^((0u-(c&1))&0xedb88320);}return ~c;}
     Mx42SceneSnapshot Changed(Action<byte[]> edit){var p=ToBytes();edit(p);Put(p,SceneLayout.Revision,Crc(p));return new(p);}
     internal Mx42SceneSnapshot WithBaseFromLive()=>Changed(p=>{Array.Copy(p,SceneLayout.LiveWords,p,SceneLayout.BaseWords,SceneLayout.SceneBytes);Put(p,SceneLayout.HasBase,1);});
+    // Same legacy expansion as GB/CM: a new selector is OFF in all four
+    // Scenes. Only PRST states carry ACS4. Leave slot 11's CHAIN bits intact.
+    internal Mx42SceneSnapshot AddStereoInput(int module,int index)=>Changed(p=>{
+        int mask=Mask(module);
+        int legacy=((1<<index)-1)|(module==10?SceneLayout.ChainMask:0);
+        if(mask!=legacy)throw new InvalidDataException("Unexpected legacy chorus layout.");
+        BinaryPrimitives.WriteUInt16LittleEndian(p.AsSpan(SceneLayout.Ownership+2*module),(ushort)(mask|(1<<index)));
+        foreach(int state in SceneLayout.AllStates)
+        {
+            int offset=state+SceneLayout.BlockWordBytes*module+4*index;
+            Put(p,offset,0);
+            if(state is SceneLayout.BaseWords or SceneLayout.LiveWords)Put(p,offset+4,Catalog.StereoStamp);
+        }
+    });
     internal Mx42SceneSnapshot PrepareRestore(PresetDocument target,Mx42SceneSnapshot current)
     {
         if(current.Slot!=target.Index||!data.AsSpan(SceneLayout.Identity,SceneLayout.IdentityBytes).SequenceEqual(current.data.AsSpan(SceneLayout.Identity,SceneLayout.IdentityBytes)))
             throw new IOException("Active preset or block layout changed during Scene restore.");
-        if(SameLive(current))return this;
+        if(Slot==target.Index&&SameLive(current))return this;
         var expected=Changed(bytes=>{
+            Put(bytes,SceneLayout.Slot,(uint)target.Index);
+            BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(SceneLayout.Header),(ushort)target.Index);
             foreach(var a in target.Expression)
             {
-                if(a.Module>=11||a.Parameter>=15||(Mask(a.Module)&(1<<a.Parameter))==0)continue;
-                int offset=SceneLayout.LiveWords+4*(15*a.Module+a.Parameter);
+                if(a.Module>=11||a.Parameter>=15)continue;
+                int word=target.AssignmentWord(a.Module,a.Parameter,CatalogRuntime.Current);
+                if((Mask(a.Module)&(1<<word))==0)continue;
+                int offset=SceneLayout.LiveWords+4*(15*a.Module+word);
                 Put(bytes,offset,current.U(offset));
             }
         });
@@ -50,8 +73,8 @@ public sealed class Mx42SceneSnapshot
     internal Mx42SceneSnapshot WithLoopRouting(uint pan,uint loop)=>Changed(p=>{
         foreach(int state in new[]{SceneLayout.LiveWords,SceneLayout.BaseWords}){
             if(state==SceneLayout.BaseWords&&!HasBase)continue;
-            Put(p,state+13*4,pan);
-            Put(p,state+(15+13)*4,loop);
+            if((Mask(0)&(1<<13))==0)Put(p,state+13*4,pan);
+            if((Mask(1)&(1<<13))==0)Put(p,state+(15+13)*4,loop);
         }
     });
     internal Mx42SceneSnapshot AtBase()=>Changed(p=>{if(!HasBase)throw new InvalidDataException("Saved BASE is unavailable for this topology.");Array.Copy(p,SceneLayout.BaseWords,p,SceneLayout.LiveWords,SceneLayout.SceneBytes);Put(p,SceneLayout.Active,255);});
@@ -121,8 +144,15 @@ internal static class Mx42SceneUsb
     {
         if(!Mx42Integration.Supports(Mx42Capability.SceneRestore))throw new NotSupportedException("Firmware does not expose complete Scene restore.");
         var bytes=snapshot.ToBytes();var begin=await Mx42Integration.Request(2,2,revision,(uint)bytes.Length);Check(begin);uint token=begin.Arg1;if(token==0)throw new IOException("Missing Scene restore session token.");
-        for(int offset=0;offset<bytes.Length;offset+=Mx42Integration.MaxChunk)Check(await Mx42Integration.Request(2,3,revision,(uint)offset,token,bytes.AsSpan(offset,Math.Min(Mx42Integration.MaxChunk,bytes.Length-offset)).ToArray()));
-        Check(await Mx42Integration.Request(2,4,revision,0,token));var actual=await Read();if(!snapshot.SameBank(actual))throw new IOException("Scene restore readback differs. No replay or automatic rollback was sent.");return actual;
+        for(int offset=0;offset<bytes.Length;offset+=Mx42Integration.MaxChunk)
+        {
+            int length=Math.Min(Mx42Integration.MaxChunk,bytes.Length-offset);
+            var ack=await Mx42Integration.Request(2,3,revision,(uint)offset,token,bytes.AsSpan(offset,length).ToArray());
+            Check(ack);
+            if((ack.Revision!=0&&ack.Revision!=revision)||(ack.Arg0!=0&&ack.Arg0!=offset+length)||(ack.Arg1!=0&&ack.Arg1!=token)||ack.Payload.Length!=0)
+                throw new IOException("Unexpected Scene restore cursor or session. No COMMIT sent.");
+        }
+        Check(await Mx42Integration.Request(2,4,revision,0,token));var actual=await Read();if(snapshot.Slot!=actual.Slot||!snapshot.SameBank(actual))throw new IOException("Scene restore readback differs. No replay or automatic rollback was sent.");return actual;
     }
     internal static async Task Base(uint revision)
     {if(!Mx42Integration.Supports(Mx42Capability.SceneBase))throw new NotSupportedException("Firmware does not expose explicit BASE recall.");Check(await Mx42Integration.Request(2,5,revision));}

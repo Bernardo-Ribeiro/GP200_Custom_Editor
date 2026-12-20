@@ -24,6 +24,7 @@ public sealed record Mx42PresetBundle(string Schema,byte[] BasePreset,byte[] Liv
         for(int m=0;m<11;m++)
         {
             var a=CatalogRuntime.Current.Identity(m,live.GetEffect(m).Code);var z=CatalogRuntime.Current.Identity(m,b.GetEffect(m).Code);uint key=BinaryPrimitives.ReadUInt32LittleEndian(d.AsSpan(SceneLayout.Keys+sizeof(uint)*m));
+            if(a.EffectiveFamily==6&&a.Ordinal>=6&&s.Ordinal(m)!=a.Ordinal)throw new InvalidDataException("Invalid EQ Scene ordinal.");
             if(!a.Known||!z.Known||a.EffectiveFamily!=z.EffectiveFamily||a.Ordinal!=z.Ordinal||key!=CatalogRuntime.Current.SceneKeyForIdentity(m,live.GetEffect(m).Code))throw new InvalidDataException("Scene effective family/algorithm does not match PRST.");
         }
         for(int m=0;m<11;m++)
@@ -87,7 +88,8 @@ public sealed class Mx42PresetTransactions
         {
             var effect=result.GetEffect(a.Module);var runtime=current.GetEffect(a.Module);
             if(effect.Code!=runtime.Code)continue;
-            effect.Parameters[a.Parameter]=runtime.Parameters[a.Parameter];
+            int word=target.AssignmentWord(a.Module,a.Parameter,CatalogRuntime.Current);
+            effect.Parameters[word]=runtime.Parameters[word];
             result.SetEffect(a.Module,effect.Enabled,effect.Parameters);
         }
         return result;
@@ -151,7 +153,7 @@ public sealed class Mx42PresetTransactions
         await VerifyStore(slot,baseDoc);
         // Discard cache and verify actual SC10 decoded from NOR; never validate only RAM.
         await Reload(slot);var persisted=await Mx42SceneUsb.Read();
-        if(!baseBank.SamePersistentBank(persisted))
+        if(persisted.Slot!=slot||!baseBank.SamePersistentBank(persisted))
         {File.WriteAllBytes(Path.Combine(DirectoryPath,"persisted-expected.bin"),baseBank.ToBytes());File.WriteAllBytes(Path.Combine(DirectoryPath,"persisted-actual.bin"),persisted.ToBytes());throw new IOException("Persisted SC10/BASE differs after reload. Backup: "+DirectoryPath);}
         if(!Mx42ChainUsb.HasSavedConfig(liveDoc))
         {Mx42ChainUsb.Project(liveDoc,await Mx42ChainUsb.Read());source=source.WithLive(liveDoc,source.Active);}
@@ -206,6 +208,7 @@ public sealed class Mx42PresetTransactions
             File.WriteAllBytes(Path.Combine(DirectoryPath,"scenes-before.bin"),snapshot.ToBytes());
             if(!ChainRouting.Enabled(latest.FxLoopMode))throw new IOException("Enable CHAIN before editing loop routing.");
             var config=Mx42ChainConfig.Read(latest);
+            if(!ChainFx.Available(latest.RoutingWord(1),session.ChainFxObserved))throw new IOException("Unconfirmed CHAIN+FX routing.");
             uint merged=ChainFx.Merge(original,desired,latest.RoutingWord(1),config);
             CatalogRuntime.Current.ObserveCabSceneKeys(active,snapshot,latest);
             var prior=Mx42PresetBundle.Create(latest,snapshot);
@@ -235,6 +238,7 @@ public sealed class Mx42PresetTransactions
         if((await bank.ActiveAsync()).Index!=source)throw new IOException("Active preset changed.");
         var bundle=await Capture(source);var live=new PresetDocument(bundle.LivePreset);
         if(!ChainRouting.Enabled(live.FxLoopMode))throw new IOException("CHAIN is disabled.");
+        if(!ChainFx.Available(live.RoutingWord(1),session.ChainFxObserved))throw new IOException("Unconfirmed CHAIN+FX routing.");
         uint merged=ChainFx.Merge(original,desired,live.RoutingWord(1),Mx42ChainConfig.Read(live));
         var scenes=bundle.Validate().WithLoopRouting(live.RoutingWord(0),merged);
         live.SetRoutingWord(1,merged);

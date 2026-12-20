@@ -24,6 +24,8 @@ internal static class Mx42Integration
     static uint U(byte[] b,int at)=>BinaryPrimitives.ReadUInt32LittleEndian(b.AsSpan(at));
     internal static async Task<Mx42Reply> Request(byte service,byte op,uint revision=0,uint arg0=0,uint arg1=0,byte[]? payload=null)
     {
+        var required=DeviceOperations.Required(service,op);
+        if(required!=0&&!Supports(required))throw new NotSupportedException($"MXE1 {service}/{op} requires {required}. No request sent.");
         payload??=[];if(payload.Length>MaxChunk)throw new ArgumentOutOfRangeException(nameof(payload));
         uint nonce;do{nonce=BitConverter.ToUInt32(System.Security.Cryptography.RandomNumberGenerator.GetBytes(4));}while(nonce==0);
         byte[] value=new byte[MxeLayout.Header+payload.Length];BinaryPrimitives.WriteUInt16LittleEndian(value,MxeLayout.Marker);value[MxeLayout.Service]=service;value[MxeLayout.Operation]=op;
@@ -63,7 +65,7 @@ internal static class Mx42Integration
         if(!Supports(Mx42Capability.PresetAdmission))throw new NotSupportedException("Firmware has no reviewed full-preset resource admission service.");
         byte[] ids=new byte[44];for(int slot=0;slot<11;slot++)BinaryPrimitives.WriteUInt32LittleEndian(ids.AsSpan(slot*4),document.GetEffect(slot).Code);
         var reply=await Request(4,0,payload:ids);
-        if(reply.Status!=0)throw new IOException("The target preset does not fit the firmware resource plan, or its identity is invalid. No persistent preset write was sent.");
+        if(reply.Status!=0||reply.Payload.Length!=0)throw new IOException("The target preset does not fit the firmware resource plan, or its identity is invalid. No persistent preset write was sent.");
     }
     internal static async Task ReadCabMap(Catalog catalog)
     {

@@ -11,6 +11,7 @@ public static class Protocol
     static readonly byte[] Magic=[0x21,0x25,0x7e,0x47,0x50,0x2d,0x32];
     public static IReadOnlyList<byte[]> Encode(byte command,IReadOnlyList<WireRecord> records)
     {
+        if(command is not (0x11 or 0x12))throw new ArgumentOutOfRangeException(nameof(command));
         using var stream=new MemoryStream();byte[] header=new byte[4];
         foreach(var record in records){if(record.Value.Length>ushort.MaxValue)throw new InvalidDataException(UiText.T("Registro demasiado largo."));BinaryPrimitives.WriteUInt16LittleEndian(header,record.Type);BinaryPrimitives.WriteUInt16LittleEndian(header.AsSpan(2),(ushort)record.Value.Length);stream.Write(header);stream.Write(record.Value);}
         byte[] payload=stream.ToArray();if(payload.Length is <1 or >16383)throw new InvalidDataException(UiText.T("Longitud de mensaje inválida."));
@@ -42,15 +43,16 @@ public static class Protocol
         var frame=new List<byte>{0xf0};frame.AddRange(Magic);frame.AddRange([0x11,(byte)payload.Length,0,0,0]);
         foreach(byte b in payload){frame.Add((byte)(b>>4));frame.Add((byte)(b&15));}frame.Add(0xf7);return frame.ToArray();
     }
+    internal static bool IsGpFrame(byte[] frame)=>frame.Length>=9&&frame[0]==0xf0&&frame.AsSpan(1,7).SequenceEqual(Magic);
     public static Fragment Decode(byte[] frame)
     {
-        if(frame.Length<14||frame[0]!=0xf0||frame[^1]!=0xf7||!frame.AsSpan(1,7).SequenceEqual(Magic))throw new InvalidDataException(UiText.T("Trama SysEx no reconocida."));
+        if(frame.Length<14||!IsGpFrame(frame)||frame[^1]!=0xf7)throw new InvalidDataException(UiText.T("Trama SysEx no reconocida."));
         if(frame.AsSpan(8,5).ContainsAnyInRange((byte)128,byte.MaxValue))throw new InvalidDataException(UiText.T("Cabecera fuera de rango MIDI."));
         if((frame.Length-14)%2!=0)throw new InvalidDataException(UiText.T("Datos nibble truncados."));
         var payload=new byte[(frame.Length-14)/2];
         for(int i=0;i<payload.Length;i++){byte hi=frame[13+2*i],lo=frame[14+2*i];if(hi>15||lo>15)throw new InvalidDataException(UiText.T("Datos nibble inválidos."));payload[i]=(byte)(hi*16+lo);}
         int total=frame[9]+128*frame[10],offset=frame[11]+128*frame[12];
-        if(offset+payload.Length>total)throw new InvalidDataException(UiText.T("Fragmento fuera del mensaje."));
+        if(frame[8] is not (0x11 or 0x12)||total<4||payload.Length==0||offset+payload.Length>total)throw new InvalidDataException(UiText.T("Fragmento fuera del mensaje."));
         return new(frame[8],total,offset,payload);
     }
     public static byte[] Reassemble(IReadOnlyList<byte[]> frames)

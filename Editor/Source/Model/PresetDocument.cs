@@ -161,6 +161,11 @@ public sealed class PresetDocument
     {
         if(style is <0 or >19)throw new ArgumentOutOfRangeException(nameof(style));SetU16(Find(2,92).Offset+12,(ushort)style);
     }
+    internal int AssignmentWord(int owner,int ordinal,Catalog catalog)
+    {
+        var alg=catalog.Find(owner,GetEffect(owner).Code);
+        return alg?.IsPeq==true?alg.Assignment(ordinal)?.Slot??throw new InvalidDataException("Invalid Parametric EQ assignment."):ordinal;
+    }
     internal uint RoutingWord(int owner)=>U32(Find(20,72,r=>data[r.Offset+4]==owner).Offset+64);
     internal void SetRoutingWord(int owner,uint word)=>SetU32(Find(20,72,r=>data[r.Offset+4]==owner).Offset+64,word);
     public void SetEffect(int module,bool enabled,float[] parameters)
@@ -208,10 +213,17 @@ public sealed class PresetDocument
         if(defaults.Any(p=>p.Slot<0||p.Slot>=15))throw new ArgumentException(UiText.T("ID de parámetro fuera de rango."));
         int effect=Find(20,72,r=>data[r.Offset+4]==module).Offset;
         int? cabinet=matchCabinet&&module==3&&algorithm.CabinetCode.HasValue?Find(20,72,r=>data[r.Offset+4]==5).Offset:null;
+        if(algorithm.IsPeq){
+            uint tag=RoutingWord(module);
+            if((module==0&&(tag>>16)==0x504e&&(byte)tag<=200&&(byte)(tag>>8)<=200)||
+               (module==1&&ChainFx.Mode(tag)!=0))
+                throw new InvalidOperationException("High Cut shares a routing word here. Choose another block to keep Pan / CHAIN+FX.");
+        }
         SetU32(effect+8,algorithm.Code);
         // Policy: preserve bytes for slots absent from XML. The native constructor
         // does not establish zero defaults for every unused slot.
         foreach(var parameter in defaults)SetFloat(effect+12+4*parameter.Slot,parameter.Value);
+        if(algorithm.StereoSlot is int stereo)SetU32(effect+12+4*(stereo+1),Catalog.StereoStamp);
         foreach(var record in Records.Where(r=>(r.Type==12&&r.Length>=16||r.Type==16&&r.Length>=8)&&data[r.Offset+5]==module))SetU16(record.Offset+6,0);
         // Local optional CAB association; live firmware defaults are modeled separately.
         if(cabinet.HasValue)SetU32(cabinet.Value+8,algorithm.CabinetCode!.Value);
@@ -265,7 +277,7 @@ public sealed class PresetDocument
     public void SetDestination(bool quick,byte slot,byte module,ushort parameter,Catalog? catalog=null)
     {
         if(module<11)catalog?.RequireParameters(module,GetEffect(module).Code);
-        if(catalog?.IsMx42==true&&module<11&&catalog.Find(module,GetEffect(module).Code)?.Parameters.Any(p=>p.Slot==parameter)!=true)throw new InvalidOperationException("MX42 assignment must target a declared parameter of this instance.");
+        if(catalog?.IsMx42==true&&module<11&&catalog.Find(module,GetEffect(module).Code)?.Assignment(parameter)==null)throw new InvalidOperationException("MX42 assignment must target a declared parameter of this instance.");
         bool special=quick&&module is 11 or 12;
         if(special?parameter is not (0 or 255):module!=255&&module>10||parameter>14)throw new ArgumentOutOfRangeException(nameof(module));
         int at=Find(quick?(ushort)16:(ushort)12,quick?8:16,r=>data[r.Offset+4]==slot).Offset;
@@ -273,7 +285,7 @@ public sealed class PresetDocument
         if(!quick)
         {
             if(module==255){SetFloat(at+8,0);SetFloat(at+12,0);}
-            else if(catalog?.Find(module,GetEffect(module).Code)?.Parameters.FirstOrDefault(p=>p.Slot==parameter) is ParameterInfo info)
+            else if(catalog?.Find(module,GetEffect(module).Code)?.Assignment(parameter) is ParameterInfo info)
             {var bounds=info.Bounds(GetEffect(module));SetFloat(at+8,bounds.Maximum);SetFloat(at+12,bounds.Minimum);}
         }
     }
@@ -284,6 +296,15 @@ public sealed class PresetDocument
         if(slot is <0 or >14||!float.IsFinite(value))throw new ArgumentOutOfRangeException(nameof(slot));
         var effect=GetEffect(module);var values=(float[])effect.Parameters.Clone();values[slot]=value;
         var algorithm=catalog.Find(module,effect.Code);var changed=algorithm?.Parameters.FirstOrDefault(p=>p.Slot==slot);
+        if(changed?.IsPeq==true){
+            var range=changed.Bounds(effect);
+            if(value<range.Minimum||value>range.Maximum)throw new ArgumentOutOfRangeException(nameof(value));
+        }
+        if(algorithm?.StereoSlot==slot)
+        {
+            if(value!=0&&value!=1)throw new ArgumentOutOfRangeException(nameof(value));
+            values[slot+1]=BitConverter.UInt32BitsToSingle(Catalog.StereoStamp);
+        }
         if(changed?.Kind=="Switch"&&changed.Power&&values[slot]!=effect.Parameters[slot]&&algorithm!=null)
             foreach(var bound in algorithm.Parameters.Where(p=>p.Bind==slot))values[bound.Slot]=value>0?4:Catalog.DefaultValue(bound.Default);
         SetEffect(module,effect.Enabled,values);

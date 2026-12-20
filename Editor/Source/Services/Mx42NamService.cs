@@ -20,7 +20,7 @@ internal sealed class Mx42NamDeviceTransport:IMx42NamTransport
 {
 
     public bool RecoveryGuard=>Mx42Integration.Supports(Mx42Capability.NamRecovery);
-    public bool Available=>Mx42Integration.Supports(Mx42Capability.NamUpload)&&Mx42Integration.MaxChunk==1024;public int Chunk=>Mx42Integration.MaxChunk;
+    public bool Available=>Mx42Integration.Supports(Mx42Capability.NamUpload);public int Chunk=>Mx42Integration.MaxChunk;
 
     public Task<PresetDocument> Active()=>new BankService().ActiveAsync();
 
@@ -143,7 +143,9 @@ internal static class Mx42NamService
 
             uint crc=Mx42NamCodec.Crc(upload);if(committed.Arg0!=Mx42NamCodec.Size||committed.Arg1!=slot||committed.Revision!=crc||!committed.Payload.SequenceEqual(upload.AsSpan(0,64).ToArray()))throw new IOException("NAM COMMIT did not confirm the exact record. Do not repeat the upload.");
 
-            stage="physical-readback";State();progress?.Report("Reading back the complete NAM record…");var actual=await Read(transport,new(slot,Mx42NamCodec.Header(committed.Payload,slot),crc,0));EditorAuditLog.SupplementBytes(Path.Combine(directory,"readback-record.bin"),actual);
+            stage="physical-readback";State();progress?.Report("Reading back the complete NAM record…");var confirmed=Info(await transport.Request(0,arg0:(uint)slot),slot);
+            if(confirmed.Revision!=crc)throw new IOException("NAM INFO differs after COMMIT.");
+            var actual=await Read(transport,confirmed);EditorAuditLog.SupplementBytes(Path.Combine(directory,"readback-record.bin"),actual);
 
             if(!actual.SequenceEqual(upload))throw new IOException("NAM physical readback differs. Do not repeat the upload.");
 
@@ -154,28 +156,28 @@ internal static class Mx42NamService
         catch(Exception error)
         {
             State(error.ToString());
-            if(fromPrevious!=null&&commitAttempts==1&&previousRecord!=null&&requestedRecord!=null&&stage!="readback-verified")
+            if(commitAttempts==1&&previousRecord!=null&&requestedRecord!=null&&stage!="readback-verified")
             {
                 byte[] observed;
                 try
                 {
                     var info=Info(await transport.Request(0,arg0:(uint)slot),slot);
                     observed=await Read(transport,info);
-                    EditorAuditLog.SupplementBytes(Path.Combine(directory,"rename-diagnostic-record.bin"),observed);
+                    EditorAuditLog.SupplementBytes(Path.Combine(directory,"write-diagnostic-record.bin"),observed);
                 }
                 catch(Exception diagnostic)
                 {
-                    throw new IOException("NAM rename COMMIT is uncertain and read-only INFO/READ could not resolve it. Do not retry; inspect the device. Backup: "+directory,new AggregateException(error,diagnostic));
+                    throw new IOException("NAM write COMMIT is uncertain and read-only INFO/READ could not resolve it. Do not retry; inspect the device. Backup: "+directory,new AggregateException(error,diagnostic));
                 }
                 if(observed.SequenceEqual(requestedRecord))
                 {
                     stage="readback-verified";State();
                     try{await transport.RefreshNames();}
-                    catch(Exception refresh){throw new IOException("NAM rename was physically verified, but names could not be refreshed. Do not upload again. Backup: "+directory,refresh);}
+                    catch(Exception refresh){throw new IOException("NAM write was physically verified, but names could not be refreshed. Do not upload again. Backup: "+directory,refresh);}
                     stage="complete";State();return;
                 }
-                if(observed.SequenceEqual(previousRecord))throw new IOException("NAM rename was not applied; the previous complete record remains on the device. No retry was sent. Backup: "+directory,error);
-                throw new IOException("NAM rename result differs from both the previous and requested records. Do not retry. Backup: "+directory,error);
+                if(observed.SequenceEqual(previousRecord))throw new IOException("NAM write was not applied; the previous complete record remains on the device. No retry was sent. Backup: "+directory,error);
+                throw new IOException("NAM write result differs from both the previous and requested records. Do not retry. Backup: "+directory,error);
             }
             if(stage=="readback-verified")throw new IOException("NAM full physical readback was VERIFIED, but names could not be refreshed. Do not upload again. Logs: "+directory,error);
             throw;

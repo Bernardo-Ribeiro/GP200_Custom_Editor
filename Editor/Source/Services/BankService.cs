@@ -54,7 +54,7 @@ public sealed class BankService
     {
         using var operationContext=session.Enter();
         await EnsureFormat();var response=await DeviceSession.Current.Read(ReadQuery.ActivePreset);Check(response);var p=PresetDocument.FromSnapshot(response.Records,format);if(Mx42ChainUsb.Available)Mx42ChainUsb.Normalize(p,await Mx42ChainUsb.Read());
-        await session.Catalog.DiscoverParameterLayouts(p);
+        await session.ObserveActive(p);
         return p;
     }
     public async Task<IReadOnlyList<BankEntry>> ReadLibraryAsync(IProgress<int>? progress=null,CancellationToken cancel=default)
@@ -180,6 +180,12 @@ public sealed class BankService
         // BackupAsync just read and archived this exact active snapshot under OperationGate.
         // Reuse it for preflight instead of requesting the same full snapshot twice.
         if(current.Index!=active.Index||!PresetComparison.EquivalentFunctional(active,current,CatalogRuntime.Current))throw new IOException("Active preset changed before STORE; no write sent.");
+        if(Mx42Integration.Supports(Mx42Capability.SceneSnapshot))
+        {
+            var scenes=await Mx42SceneUsb.Read();
+            if(scenes.Slot!=active.Index)throw new IOException("Active preset changed before STORE; no write sent.");
+            File.WriteAllBytes(Path.Combine(LastBackupDirectory!,"scenes-before.bin"),scenes.ToBytes());
+        }
         using var activeOperation=Mx42Policy.ActiveOperation(active.Index);
         await Send([Commit(active.Index,active.Name)]);
         var saved=await WaitSaved(active.Index,active);
