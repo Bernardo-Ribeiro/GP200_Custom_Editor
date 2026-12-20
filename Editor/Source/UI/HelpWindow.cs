@@ -10,7 +10,6 @@ namespace Gp200.Replica;
 public sealed record AppPreferences
 {
     public string Language {get;init;}="en";
-    public int EqModels {get;init;}
     public string DeviceProfile {get;init;}="MX42";
     public string MidiInputName {get;init;}="";
     public string MidiOutputName {get;init;}="";

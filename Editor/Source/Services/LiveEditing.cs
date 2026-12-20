@@ -33,6 +33,7 @@ public sealed class LiveEditing
         var settings=new DeviceSettings(state.Records);
         var document=PresetDocument.FromSnapshot(active.Records,format);if(Mx42ChainUsb.Available)Mx42ChainUsb.Normalize(document,await Mx42ChainUsb.Read());
         await session.ObserveActive(document);
+        if(discoverIntegration)await SharedCatalog.DiscoverEq(plan=>Mx42Integration.Request(4,0,payload:plan));
         session.Format=format;session.Connected=true;
         return new(document,format,session){AutoCabinetMatch=settings.Global(36)!=0,operatingSettings=settings};
         }

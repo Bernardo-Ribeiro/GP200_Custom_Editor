@@ -38,7 +38,7 @@ internal sealed class LocalSceneFile
             if(Catalog.IsPeqCode(code)&&target.EqModels!=7)
                 throw new InvalidDataException("Parametric EQ requires a confirmed seven-model EQ profile. No write sent.");
             if(Catalog.UniversalEq(code,6)){
-                if(target.EqModels==0)throw new InvalidDataException("Confirm the EQ catalog in Settings > Device profile before importing EQ NONE.");
+                if(target.EqModels==0)throw new InvalidDataException("EQ catalog not identified. Read an EQ NONE preset on the pedal before importing.");
                 if(target.EqModels!=Catalog.EqModels)adapted=adapted.WithEqNone(m,target.EqModels);
             }
             var fileSlot=Catalog.Find(m,code)?.StereoSlot;

@@ -41,12 +41,22 @@ public sealed partial class Catalog
         else change=delta*(Math.Abs(delta)>3?5:1)*(p.Number("step",1)<1?0.1:1);
         return Math.Clamp(value+change,p.Number("Min",0),p.Number("Max",100));
     }
-    int configuredEq;
     internal int EqModels {get;private set;}
-    internal void ConfigureEq(int models)
+    // A standalone 4/0 query, never used to authorize an edit or a preset replacement.
+    // The ten typed NONEs keep resource use independent of the current preset.
+    internal async Task DiscoverEq(Func<byte[],Task<Mx42Reply>> admit)
     {
-        configuredEq=models is 6 or 7?models:0;
-        SetEq(configuredEq);
+        if(!IsMx42||EqModels!=0||!Mx42Integration.Supports(Mx42Capability.PresetAdmission))return;
+        byte[] plan=new byte[11*sizeof(uint)];
+        for(int owner=0;owner<11;owner++){
+            uint id=owner==6?PeqNative:WireCode(owner,owner,mxCounts[owner]);
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(plan.AsSpan(owner*4),id);
+        }
+        Mx42Reply reply;
+        try{reply=await admit(plan);}
+        catch(Exception error) when(error is IOException or InvalidDataException or TimeoutException){return;}
+        // Status 8 can also mean a resource limit. Leave discovery open for MBS1.
+        if(reply is {Status:0,Revision:0,Arg0:0,Arg1:0,Payload.Length:0})SetEq(7);
     }
     void SetEq(int models)
     {
@@ -72,9 +82,9 @@ public sealed partial class Catalog
                 snapshot.Mask(m)!=(none?(m==10?SceneLayout.ChainMask:0):0x7fff))
                 throw new InvalidDataException("EQ preset and Scene identity disagree.");
             int models=none?ordinal:7;
-            if(result!=0&&result!=models)throw new InvalidDataException("EQ profile conflict. Check Settings > Device profile.");
+            if(result!=0&&result!=models)throw new InvalidDataException("Conflicting EQ identities. Reconnect the pedal.");
             result=models;
         }
-        return result==0&&file?configuredEq:result;
+        return result;
     }
 }

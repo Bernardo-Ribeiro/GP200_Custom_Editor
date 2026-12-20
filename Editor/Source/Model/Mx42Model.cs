@@ -67,7 +67,7 @@ public sealed partial class Catalog
     static readonly int[] stereoSlots=[4,4,1,4,7];
     readonly bool?[] stereoIn=new bool?[stereoSlots.Length];
     bool? namEq;
-    internal void ResetParameterLayouts(){if(IsMx42)SetEq(configuredEq);namEq=null;Array.Clear(stereoIn);}
+    internal void ResetParameterLayouts(){if(IsMx42)SetEq(0);namEq=null;Array.Clear(stereoIn);}
     static readonly ParameterInfo stereoSwitch=new(4,"Stereo In","Switch","","0 … 1","0")
     {
         Attributes=new Dictionary<string,string>{{"Min","0"},{"Max","1"},{"step","1"}},
@@ -239,7 +239,7 @@ public sealed partial class Catalog
     internal uint SceneKeyForIdentity(int slot,uint code)
     {
         var id=Identity(slot,code);if(!id.Known)throw new InvalidDataException("Unknown MX42 identity in Scene context.");
-        if(EqModels==0&&UniversalEq(code,6))throw new InvalidDataException("Confirm the EQ catalog before restoring Scenes.");
+        if(EqModels==0&&UniversalEq(code,6))throw new InvalidDataException("EQ catalog not identified. Read an EQ NONE preset on the pedal before restoring Scenes.");
         if(!HasMx42DeviceCabMap&&slot==5&&id.EffectiveFamily==5&&!id.IsNone&&(code>>24)==0x0a)
         {
             if(mxObservedCabSceneKeys.TryGetValue(code,out uint observed))return observed;
