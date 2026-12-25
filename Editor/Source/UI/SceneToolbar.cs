@@ -14,8 +14,13 @@ internal sealed class SceneToolbar:StackPanel
     internal int? Status {get;private set;}
     internal int? Slot {get;private set;}
     bool connected,busy,paused;
-    static readonly Brush selectedBackground=new SolidColorBrush(Color.FromRgb(26,95,89)),normalBackground=new SolidColorBrush(Color.FromRgb(36,48,62)),onForeground=new SolidColorBrush(Color.FromRgb(112,224,186));
-    static string L(string en,string es)=>UiText.Language=="es"?es:en;
+    static readonly Brush selectedBackground=new SolidColorBrush(Color.FromRgb(42,126,226)),normalBackground=new SolidColorBrush(Color.FromRgb(48,58,72)),onForeground=new SolidColorBrush(Color.FromRgb(116,185,255));
+    static string L(string en,string es)=>UiText.L(en,es,en switch
+    {
+        "Enable/disable Scenes. The switch follows the confirmed GP-200 state."=>"Ativa ou desativa Scenes. A chave reflete o estado confirmado da GP-200.",
+        "Click to recall. Click the active Scene again to return to BASE on supported firmware. Right-click to capture. Save to retain Scenes."=>"Clique para carregar. Clique novamente na Scene ativa para voltar ao BASE. Clique direito para capturar. Salve para manter.",
+        _=>es
+    });
     internal SceneToolbar()
     {
         Orientation=Orientation.Horizontal;HorizontalAlignment=HorizontalAlignment.Center;VerticalAlignment=VerticalAlignment.Center;

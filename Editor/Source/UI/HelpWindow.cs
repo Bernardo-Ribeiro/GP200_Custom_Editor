@@ -38,7 +38,7 @@ public sealed record AppPreferences
     }
     public static AppPreferences Validate(AppPreferences value)
     {
-        if(value.Language is not ("es" or "en"))throw new ArgumentException(UiText.T("Unsupported language."));
+        if(value.Language is not ("es" or "en" or "pt-BR"))throw new ArgumentException(UiText.T("Unsupported language."));
         if(value.DeviceProfile is not ("Stock" or "MX42"))throw new ArgumentException("Unknown device profile.");
         if(value.ScalePercent is not (100 or 110 or 120))throw new ArgumentException(UiText.T("La escala debe ser 100, 110 o 120 %."));
         foreach(string path in new[]{value.ManualPath,value.AnalysisPath,value.FirmwarePath,value.SnapToneLibraryPath})
@@ -74,8 +74,8 @@ public sealed class HelpWindow:Window
         var settings=new WrapPanel{Margin=new Thickness(0,10,0,10)};top.Children.Add(settings);settings.Children.Add(new TextBlock{Text=UiText.T("Escala de interfaz:"),VerticalAlignment=VerticalAlignment.Center});settings.Children.Add(scale);scale.SelectedIndex=preferences.ScalePercent/10-10;
         scale.SelectionChanged+=(_,_)=>Run(()=>{preferences=(preferences with{ScalePercent=100+10*scale.SelectedIndex});preferences.Save();ScaleChanged?.Invoke(preferences.ScalePercent/100.0);status.Text=UiText.T("Escala guardada: ")+preferences.ScalePercent+UiText.T(" %.");});
         settings.Children.Add(new TextBlock{Text=UiText.T("Idioma:"),VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(16,0,4,0)});
-        var language=new ComboBox{ItemsSource=new[]{"Español","English"},SelectedIndex=UiText.Language=="en"?1:0,MinWidth=120,Margin=new Thickness(4)};settings.Children.Add(language);
-        language.SelectionChanged+=(_,_)=>Run(()=>{preferences=preferences with{Language=language.SelectedIndex==1?"en":"es"};preferences.Save();status.Text=UiText.T("Idioma guardado. Reinicia la aplicación para aplicarlo.");});
+        var language=new ComboBox{ItemsSource=new[]{"Español","English","Português (Brasil)"},SelectedIndex=UiText.Language=="pt-BR"?2:UiText.Language=="en"?1:0,MinWidth=140,Margin=new Thickness(4)};settings.Children.Add(language);
+        language.SelectionChanged+=(_,_)=>Run(()=>{preferences=preferences with{Language=language.SelectedIndex==2?"pt-BR":language.SelectedIndex==1?"en":"es"};preferences.Save();status.Text=UiText.T("Idioma salvo. Reinicie o aplicativo para aplicar.");});
         var bottom=new StackPanel();DockPanel.SetDock(bottom,Dock.Bottom);panel.Children.Add(bottom);bottom.Children.Add(status);panel.Children.Add(report);Content=panel;
         ShowSources();
     }

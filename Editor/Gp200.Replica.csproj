@@ -31,6 +31,7 @@
     <Content Include="Data\OfficialImages\**\*" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Data\ui-es-extra.json" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Data\ui-en-extra.json" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Data\ui-pt-BR-extra.json" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Data\mx42-catalog.json" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Data\algorithms.json" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Data\midi-control-list.json" CopyToOutputDirectory="PreserveNewest" />

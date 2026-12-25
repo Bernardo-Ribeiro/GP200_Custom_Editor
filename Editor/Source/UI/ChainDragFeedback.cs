@@ -54,7 +54,7 @@ sealed class ChainDragFeedback:Adorner
     protected override void OnRender(DrawingContext dc)
     {
         if(!positioned)return;
-        if(insertion.HasValue)dc.DrawRoundedRectangle(new SolidColorBrush(Color.FromArgb(60,64,206,197)),new Pen(Brushes.Turquoise,2){DashStyle=DashStyles.Dash},insertion.Value,5,5);
+        if(insertion.HasValue)dc.DrawRoundedRectangle(new SolidColorBrush(Color.FromArgb(65,46,136,236)),new Pen(new SolidColorBrush(Color.FromRgb(82,162,255)),2){DashStyle=DashStyles.Dash},insertion.Value,5,5);
         var rect=new Rect(location.X+12,location.Y-size.Height/2,size.Width,size.Height);
         dc.PushOpacity(.8);dc.DrawImage(preview,rect);dc.Pop();
     }

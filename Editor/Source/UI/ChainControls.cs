@@ -8,7 +8,16 @@ public sealed partial class EditorWindow
     readonly ContentControl chainOptions=new();
     readonly Dictionary<LibraryEntry,int> nativeChainModes=[];
     readonly Dictionary<LibraryEntry,int> chainSplits=[];
-    static string ChainText(string en,string es)=>UiText.Language=="es"?es:en;
+    static string ChainText(string en,string es)=>UiText.L(en,es,en switch
+    {
+        "Drop here"=>"Arraste aqui",
+        "Enable independent A/B routing. Save to retain changes."=>"Ativa as rotas paralelas A/B. Salve para manter as alterações.",
+        "Legacy BLEND · the first BLEND edit separates it from VOL."=>"BLEND legado · a primeira edição separa do VOL.",
+        "BLEND: 0 = A, 50 = centre, 100 = B. ALIGN: + delays A / − delays B (stereo samples). Drag blocks between IN, A, B and OUT to change routing."=>"BLEND: 0 = A, 50 = centro, 100 = B. ALIGN: + atrasa A / − atrasa B. Arraste os blocos entre IN, A, B e OUT para mudar as rotas.",
+        "FX Loop changed. Save to apply to the GP-200."=>"FX Loop alterado. Salve para aplicar na GP-200.",
+        "Routing matches the preset."=>"O roteamento corresponde ao preset.",
+        _=>es
+    });
     BranchPan? branchPan;
     LiveEditing? panSession;
     void AddBranchPan(Panel panel,LibraryEntry entry,LiveEditing session,BranchPan pan,int branch)

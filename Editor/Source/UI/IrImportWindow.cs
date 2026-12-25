@@ -17,13 +17,24 @@ public sealed class IrImportWindow:Window
     public IrImportWindow(Func<Task<IReadOnlyList<WireRecord>>> read,Func<WireRecord,Task> send)
     {
         EditorWindow.StyleDialog(this);
-        this.read=read;this.send=send;Background=new SolidColorBrush(Color.FromRgb(16,21,28));panel.Background=Background;Title=UiText.T("Load IR");Width=590;Height=460;ResizeMode=ResizeMode.NoResize;Content=panel;
-        panel.Children.Add(new TextBlock{Foreground=Brushes.WhiteSmoke,Text=UiText.T("Load IR"),FontSize=18,Margin=new Thickness(0,0,0,18)});
-        panel.Children.Add(new TextBlock{Foreground=Brushes.WhiteSmoke,Text=UiText.T("Archivo WAV")});panel.Children.Add(file);var browse=new Button{Content=UiText.T("Seleccionar WAV…"),Padding=new Thickness(12,6,12,6),Margin=new Thickness(0,8,12,12)};browse.Click+=(_,_)=>ChooseFile();
-        var fileActions=new WrapPanel();fileActions.Children.Add(browse);var manage=new Button{Content=UiText.T("Gestionar slots…"),Padding=new Thickness(12,6,12,6),Margin=new Thickness(0,8,0,12)};manage.Click+=async(_,_)=>{new IrWindow(read,send){Owner=this}.ShowDialog();await Refresh();};fileActions.Children.Add(manage);panel.Children.Add(fileActions);
-        panel.Children.Add(new TextBlock{Foreground=Brushes.WhiteSmoke,Text=UiText.T("IR NO.")});panel.Children.Add(target);panel.Children.Add(new TextBlock{Foreground=Brushes.WhiteSmoke,Text=UiText.T("IR Name · máximo 16 caracteres"),Margin=new Thickness(0,12,0,4)});panel.Children.Add(name);
-        var buttons=new WrapPanel{Margin=new Thickness(0,18,0,12)};var cancel=new Button{Content=UiText.T("Cancelar"),Padding=new Thickness(10,4,10,4),Margin=new Thickness(0,0,12,0)};cancel.Click+=(_,_)=>Close();buttons.Children.Add(cancel);load.Click+=async(_,_)=>await Import();buttons.Children.Add(load);
-        panel.Children.Add(buttons);panel.Children.Add(status);
+        this.read=read;this.send=send;Title=UiText.L("Load IR","Cargar IR","Carregar IR");Width=560;Height=410;
+        panel.Background=ModalChrome.BodyBg;panel.Margin=new Thickness(22,18,22,18);
+        panel.Children.Add(new TextBlock{Foreground=ModalChrome.TextLabel,FontSize=12,FontWeight=FontWeights.SemiBold,Text=UiText.L("WAV file","Archivo WAV","Arquivo WAV"),Margin=new Thickness(0,0,0,5)});
+        var fileBox=new Border{Background=ModalChrome.InputBg,BorderBrush=ModalChrome.InputBorder,BorderThickness=new Thickness(1),CornerRadius=new CornerRadius(4),Padding=new Thickness(10,7,10,7),Margin=new Thickness(0,0,0,10)};
+        file.Foreground=ModalChrome.TextMain;file.FontSize=11.5;fileBox.Child=file;panel.Children.Add(fileBox);
+        var browse=new Button{Content=UiText.L("Select WAV…","Seleccionar WAV…","Selecionar WAV…"),Padding=new Thickness(12,6,12,6),Margin=new Thickness(0,0,8,14)};browse.Click+=(_,_)=>ChooseFile();
+        var manage=new Button{Content=UiText.L("Manage slots…","Gestionar slots…","Gerenciar slots…"),Padding=new Thickness(12,6,12,6),Margin=new Thickness(0,0,0,14)};manage.Click+=async(_,_)=>{new IrWindow(read,send){Owner=this}.ShowDialog();await Refresh();};
+        var fileActions=new WrapPanel();fileActions.Children.Add(browse);fileActions.Children.Add(manage);panel.Children.Add(fileActions);
+        panel.Children.Add(new TextBlock{Foreground=ModalChrome.TextLabel,FontSize=12,Text="IR NO.",Margin=new Thickness(0,0,0,5)});
+        target.Margin=new Thickness(0,0,0,14);target.Height=28;panel.Children.Add(target);
+        panel.Children.Add(new TextBlock{Foreground=ModalChrome.TextLabel,FontSize=12,Text=UiText.L("IR Name · 16 characters maximum","Nombre del IR · máximo 16 caracteres","Nome do IR · máx. 16 caracteres"),Margin=new Thickness(0,0,0,5)});
+        name.Margin=new Thickness(0,0,0,16);name.Background=ModalChrome.InputBg;name.BorderBrush=ModalChrome.InputBorder;panel.Children.Add(name);
+        var buttons=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right};
+        var cancel=new Button{Content=UiText.L("Cancel","Cancelar","Cancelar"),Padding=new Thickness(14,6,14,6),Margin=new Thickness(0,0,8,0)};cancel.Click+=(_,_)=>Close();
+        load.Content=UiText.L("Load","Cargar","Carregar");
+        load.Padding=new Thickness(18,6,18,6);load.Margin=new Thickness(0);ModalChrome.MakePrimary(load);load.Click+=async(_,_)=>await Import();
+        buttons.Children.Add(cancel);buttons.Children.Add(load);
+        Content=ModalChrome.Apply(this,Title,panel,status,buttons);
         Loaded+=async(_,_)=>await Refresh();Closing+=(_,e)=>{if(busy)e.Cancel=true;};
     }
     async Task Refresh()

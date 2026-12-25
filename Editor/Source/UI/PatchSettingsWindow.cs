@@ -46,9 +46,9 @@ public sealed class PatchSettingsWindow:Window
     bool editPending;
     string? controllerSignature;
 
-    static readonly Brush Ink=new SolidColorBrush(Color.FromRgb(234,240,247)),Panel=new SolidColorBrush(Color.FromRgb(31,42,55));
+    static readonly Brush Ink=ModalChrome.TextMain,Panel=ModalChrome.B("#262b33");
 
-    public PatchSettingsWindow(Func<PresetDocument> read,Action<Action<PresetDocument>> edit,Catalog catalog,Func<bool> busy,Func<ExpressionOperatingState?>? operatingState=null,Func<Task<ExpressionOperatingState?>>? refreshOperatingState=null,Func<string>? editStatus=null)
+    public PatchSettingsWindow(Func<PresetDocument> read,Action<Action<PresetDocument>> edit,Catalog catalog,Func<bool> busy,Func<ExpressionOperatingState?>? operatingState=null,Func<Task<ExpressionOperatingState?>>? refreshOperatingState=null,Func<string>? editStatus=null,int initialSection=0)
 
     {
 
@@ -57,15 +57,21 @@ public sealed class PatchSettingsWindow:Window
         this.operatingState=operatingState;this.refreshOperatingState=refreshOperatingState;
         this.busy=busy;this.editStatus=editStatus;
 
-        this.read=read;this.edit=edit;this.catalog=catalog;Title=UiText.T($"Patch Setting · {BankService.Position(read().Index)} · {read().Name}");Width=830;Height=535;MinWidth=760;MinHeight=470;Background=new SolidColorBrush(Color.FromRgb(16,21,28));Foreground=Ink;
+        this.read=read;this.edit=edit;this.catalog=catalog;Title=UiText.L($"Patch Setting · {BankService.Position(read().Index)} · {read().Name}",$"Ajustes del preset · {BankService.Position(read().Index)} · {read().Name}",$"Config. do Preset · {BankService.Position(read().Index)} · {read().Name}");Width=830;Height=520;
+        sections.SelectedIndex=Math.Clamp(initialSection,0,3);
 
-        var root=new DockPanel{Margin=new Thickness(12)};var title=Label(Title,17);title.Margin=new Thickness(0,0,0,10);DockPanel.SetDock(title,Dock.Top);root.Children.Add(title);
+        var body=new Grid();
+        body.ColumnDefinitions.Add(new(){Width=new GridLength(168)});
+        body.ColumnDefinitions.Add(new());
 
-        DockPanel.SetDock(status,Dock.Bottom);status.Margin=new Thickness(0,12,0,0);status.Text=UiText.T("Cambios directos al preset activo. Guardar en GP-200 conserva los cambios.");root.Children.Add(status);
+        sections.Background=ModalChrome.B("#1f2329");sections.Foreground=Ink;sections.BorderBrush=ModalChrome.B("#292e37");sections.BorderThickness=new Thickness(0,0,1,0);sections.Width=double.NaN;sections.Padding=new Thickness(0,10,0,10);sections.Margin=new Thickness(0);
+        body.Children.Add(sections);
 
-        sections.Background=Panel;sections.Foreground=Ink;sections.BorderThickness=new Thickness(0);sections.Margin=new Thickness(0,0,12,0);DockPanel.SetDock(sections,Dock.Left);root.Children.Add(sections);
+        var scroll=new ScrollViewer{Content=content,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,Padding=new Thickness(20,16,20,16)};
+        Grid.SetColumn(scroll,1);body.Children.Add(scroll);
 
-        root.Children.Add(new ScrollViewer{Content=content,VerticalScrollBarVisibility=ScrollBarVisibility.Auto});Content=root;
+        status.Text=UiText.T("Cambios directos al preset activo. Guardar en GP-200 conserva los cambios.");
+        Content=ModalChrome.Apply(this,Title,body,status);
 
         sections.SelectionChanged+=(_,_)=>Render();Closing+=(_,e)=>{if(busy()){e.Cancel=true;status.Text=UiText.T("Espera a que termine la edición pendiente.");}};Render();
 
@@ -113,7 +119,7 @@ public sealed class PatchSettingsWindow:Window
 
         {
 
-            var b=new Button{Content=UiText.T($"CTRL {ctrl.Slot+1}"),Padding=new Thickness(7,4,7,4),Margin=new Thickness(0,0,4,8),Background=ctrl.Slot==controller?Brushes.Teal:Panel,Foreground=Ink};
+            var b=new Button{Content=UiText.T($"CTRL {ctrl.Slot+1}"),Padding=new Thickness(9,5,9,5),Margin=new Thickness(0,0,5,10),Background=ctrl.Slot==controller?ModalChrome.Blue:Panel,BorderBrush=ctrl.Slot==controller?ModalChrome.B("#62a3ff"):ModalChrome.B("#3a4252"),Foreground=ctrl.Slot==controller?Brushes.White:Ink};
 
             b.Click+=(_,_)=>{controller=ctrl.Slot;Render();};tabs.Children.Add(b);
 
@@ -308,6 +314,12 @@ public sealed class PatchSettingsWindow:Window
         }
 
         panel.Children.Add(Label(UiText.T("Mode")));
+        if(catalog.IsMx42)
+        {
+            var chainToggle=new CheckBox{Content=UiText.L("Enable CHAIN (Parallel A/B Routing)","Activar CHAIN (Ruteo paralelo A/B)","Ativar CHAIN (Roteamento paralelo A/B)"),IsChecked=ChainRouting.Enabled(read().FxLoopMode),Foreground=Ink,Margin=new Thickness(0,2,0,10),Cursor=System.Windows.Input.Cursors.Hand};
+            chainToggle.Click+=(_,_)=>Change(d=>{bool next=chainToggle.IsChecked==true;int split=Math.Clamp(ChainRouting.Boundary(d),d.RoutingRaw[0],d.RoutingRaw[1]);ChainRouting.SetEnabled(d,next,split,0);},true);
+            panel.Children.Add(chainToggle);
+        }
         var preset=read();
         if(catalog.IsMx42&&BasicChainAvailable){
             bool active=ChainRouting.Enabled(preset.FxLoopMode);

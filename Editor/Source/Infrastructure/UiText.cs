@@ -13,10 +13,37 @@ public static class UiText
     }
     internal static IReadOnlyDictionary<string,string> EnglishCatalog=>English;
     static readonly KeyValuePair<string,string>[] Patterns=English.Where(p=>p.Key.Contains("{0}")).OrderByDescending(p=>Regex.Replace(p.Key,@"\{\d+}","").Length).ToArray();
+    public static string L(string en, string es, string pt) => Language switch
+    {
+        "pt-BR" => pt,
+        "es" => es,
+        _ => en
+    };
     public static string Filter(string filter)=>string.Join("|",filter.Split('|').Select((part,i)=>i%2==0?T(part):part));
     public static string T(string text)
     {
-        if(Language!="en")return Spanish.TryGetValue(text,out var spanish)?spanish:text;
+        if(Language=="pt-BR")
+        {
+            if(Portuguese.TryGetValue(text,out var pt))return pt;
+            foreach(var pair in PtPatterns)
+            {
+                string pattern="^"+Regex.Replace(Regex.Escape(pair.Key),@"\\\{\d+}","(.*?)")+"$";
+                var match=Regex.Match(text,pattern,RegexOptions.Singleline|RegexOptions.CultureInvariant,TimeSpan.FromMilliseconds(100));
+                if(match.Success)return Regex.Replace(pair.Value,@"\{(\d+)}",m=>match.Groups[int.Parse(m.Groups[1].Value)+1].Value);
+            }
+            return text;
+        }
+        if(Language!="en")
+        {
+            if(Spanish.TryGetValue(text,out var spanish))return spanish;
+            foreach(var pair in EsPatterns)
+            {
+                string pattern="^"+Regex.Replace(Regex.Escape(pair.Key),@"\\\{\d+}","(.*?)")+"$";
+                var match=Regex.Match(text,pattern,RegexOptions.Singleline|RegexOptions.CultureInvariant,TimeSpan.FromMilliseconds(100));
+                if(match.Success)return Regex.Replace(pair.Value,@"\{(\d+)}",m=>match.Groups[int.Parse(m.Groups[1].Value)+1].Value);
+            }
+            return text;
+        }
         if(English.TryGetValue(text,out var value))return value;
         foreach(var pair in Patterns)
         {
@@ -26,7 +53,114 @@ public static class UiText
         }
         return text;
     }
+    static readonly Dictionary<string,string> Portuguese=LoadPortuguese();
+    static readonly KeyValuePair<string,string>[] PtPatterns=Portuguese.Where(p=>p.Key.Contains("{0}")).OrderByDescending(p=>Regex.Replace(p.Key,@"\{\d+}","").Length).ToArray();
+    static Dictionary<string,string> LoadPortuguese()
+    {
+        var result=PortugueseBuiltIn();
+        string extraPath=Path.Combine(AppContext.BaseDirectory,"Data","ui-pt-BR-extra.json");
+        if(File.Exists(extraPath))
+            foreach(var pair in System.Text.Json.JsonSerializer.Deserialize<Dictionary<string,string>>(File.ReadAllText(extraPath))!)result[pair.Key]=pair.Value;
+        return result;
+    }
+    static Dictionary<string,string> PortugueseBuiltIn()=>new()
+    {
+        // Basic words & commands
+        ["Nombre"]="Nome",["Name"]="Nome",["Autor"]="Autor",["Author"]="Autor",
+        ["Volumen"]="Volume",["Volume"]="Volume",["Estilo"]="Estilo",["Style"]="Estilo",
+        ["Notas"]="Notas",["Notes"]="Notas",["Note"]="Nota",
+        ["Guardar"]="Salvar",["Save"]="Salvar",["Guardar activo"]="Salvar ativo",["Guardar en GP-200"]="Salvar na GP-200",
+        ["Cancelar"]="Cancelar",["Cancel"]="Cancelar",["Close"]="Fechar",
+        ["Deshacer"]="Desfazer",["Undo"]="Desfazer",["Rehacer"]="Refazer",["Redo"]="Refazer",
+        ["Copiar"]="Copiar",["Copy"]="Copiar",["Copiar preset"]="Copiar preset",
+        ["Pegar…"]="Colar…",["Paste…"]="Colar…",["Pegar preset aquí…"]="Colar preset aqui…",
+        ["Recargar"]="Atualizar",["Refresh"]="Atualizar",
+        ["Renombrar"]="Renomear",["Rename"]="Renomear",["Renombrar slot"]="Renomear slot",["Renombrar tipo"]="Renomear tipo",
+        ["Exportar…"]="Exportar…",["Export…"]="Exportar…",["Exportar copia…"]="Exportar cópia…",["Exportar preset…"]="Exportar preset…",
+        ["Importar…"]="Importar…",["Import…"]="Importar…",["Importar PRST…"]="Importar PRST…",
+        ["Abrir presets"]="Abrir presets",["Abrir manual"]="Abrir manual",
+        ["Bancos y presets"]="Bancos e presets",["Tu preset"]="Seu preset",
+        ["Leer GP-200"]="Ler GP-200",["Read GP-200"]="Ler GP-200",
+        ["Leer 256 presets"]="Ler 256 presets",["Leer banco IR"]="Ler banco IR",
+        ["Leer slots"]="Ler slots",["Read slots"]="Ler slots",
+        ["Buscar"]="Buscar",["Search"]="Buscar",
+        ["Buscar algoritmo"]="Buscar algoritmos",["Search model"]="Buscar modelo",
+        ["Buscar por nombre o posición"]="Buscar por nome ou posição",
+        ["Aplicar parámetros"]="Aplicar parâmetros",["Acceso rápido"]="Acesso rápido",
+        ["Asignaciones CTRL"]="Atribuições CTRL",["Expresión"]="Expressão",
+        ["Función"]="Função",["Rango"]="Faixa",["Orden de bloques"]="Ordem dos blocos",
+        ["Archivo WAV"]="Arquivo WAV",["WAV file"]="Arquivo WAV",
+        ["Seleccionar WAV…"]="Selecionar WAV…",["Select WAV…"]="Selecionar WAV…",
+        ["Gestionar slots…"]="Gerenciar slots…",["Manage slots…"]="Gerenciar slots…",
+        ["IR Name · máximo 16 caracteres"]="Nome do IR · máx. 16 caracteres",
+        ["IR Name · 16 characters maximum"]="Nome do IR · máx. 16 caracteres",
+        ["Ningún WAV seleccionado"]="Nenhum WAV selecionado",["No WAV selected"]="Nenhum WAV selecionado",
+        ["Selecciona un WAV y su posición de destino."]="Selecione um WAV e sua posição de destino.",
+        ["Selecciona archivo, slot y nombre."]="Selecione arquivo, slot e nome.",
+        ["Importando IR…"]="Importando IR…",["IR importado correctamente."]="IR importado com sucesso.",
+        ["Importación confirmada · USER IR {0} · {1} muestras."]="Importação confirmada · USER IR {0} · {1} amostras.",
+        ["Catálogo IR incompleto."]="Catálogo IR incompleto.",
+        ["Reemplazar USER IR {0} · {1}?"]="Substituir USER IR {0} · {1}?",
+        ["Reemplazar IR"]="Substituir IR",
+        ["Cambios directos al preset activo. Guardar en GP-200 conserva los cambios."]="Alterações diretas no preset ativo. Salve na GP-200 para manter permanentemente.",
+        ["Cambios sin guardar"]="Alterações não salvas",
+        ["Hay cambios locales sin exportar. ¿Cerrar?"]="Há alterações locais não exportadas. Fechar?",
+        ["Parámetro conservado sin etiqueta"]="Parâmetro preservado sem rótulo",
+        ["Arrastra verticalmente o usa la rueda; también puedes escribir el valor."]="Arraste na vertical ou use a roda do mouse; você também pode digitar o valor.",
+        ["{0} · {1}\nArrastra el bloque a otra posición."]=" {0} · {1}\nArraste o bloco para outra posição.",
+        ["Módulo {0}"]="Módulo {0}",["Para {0}"]="Para {0}",["Acceso {0}"]="Acesso {0}",
+        ["Algoritmo desconocido"]="Algoritmo desconhecido",
+        ["CTRL Setting"]="Config. de CTRL",["EXP Setting"]="Config. de EXP",["Quick Access"]="Acesso Rápido",["FX Loop"]="FX Loop",
+        ["Mode"]="Modo",["Parallel"]="Paralelo",["Series"]="Série",
+        ["Patch Volume"]="Volume do Preset",["Patch Tempo"]="Tempo do Preset",
+        ["Las casillas eligen los bloques de la asignación CTRL; no son sus interruptores de activación."]="As caixas selecionam os blocos atribuídos ao CTRL; elas não ligam nem desligam os blocos.",
+        ["Espera a que termine la edición pendiente."]="Aguarde a edição pendente terminar.",
+        ["Cambio aplicado. El guardado permanente se realiza desde la pantalla principal."]="Alteração aplicada. Salve permanentemente pela tela principal.",
+        ["Cambio aplicado a la copia local. Puedes deshacerlo o exportar otro archivo."]="Alteração aplicada à cópia local. Você pode desfazer ou exportar outro arquivo.",
+        ["Cambio rehecho."]="Alteração refeita.",["Cambio deshecho."]="Alteração desfeita.",
+        ["Conecta primero la edición en vivo del preset activo. Para importar una copia local usa Importar."]="Conecte primeiro a edição ao vivo do preset ativo. Para importar uma cópia local, use Importar.",
+        ["Conecta la GP-200 antes de pegar."]="Conecte a GP-200 antes de colar.",
+        ["Conecta la GP-200 para seleccionar esta posición."]="Conecte a GP-200 para selecionar esta posição.",
+        ["Copia primero un preset y elige una posición de la GP-200."]="Copie primeiro um preset e escolha uma posição da GP-200.",
+        ["Guardar GP-200"]="Salvar na GP-200",["Pegar preset"]="Colar preset",["Importar presets"]="Importar presets",
+        ["Conexión interrumpida: "]="Conexão interrompida: ",
+        ["GP-200 · Estado actualizado desde la pedalera."]="GP-200 · Estado atualizado pela pedaleira.",
+        ["Guardado y verificado en GP-200."]="Salvo e verificado na GP-200.",
+        ["Guardado y verificado en GP-200. "]="Salvo e verificado na GP-200. ",
+        [". Copia anterior: "]=". Backup anterior: ",
+        ["Conexión GP-200"]="Conexão GP-200",
+        ["Edición en vivo"]="Edição ao vivo",
+        ["Edición interrumpida · vuelve a conectar"]="Edição interrompida · reconecte",
+        ["Enviando edición en tiempo real…"]="Enviando edição em tempo real…",
+        ["Enviando y verificando edición en GP-200…"]="Enviando e verificando edição na GP-200…",
+        ["GP-200 · Edición confirmada por lectura. Pendiente de guardar en memoria."]="GP-200 · Edição confirmada por leitura. Pendente de salvar na memória.",
+        ["GP-200 · Edición confirmada por lectura del preset activo. Sin guardar en memoria."]="GP-200 · Edição confirmada por leitura do preset ativo. Não salvo na memória.",
+        ["Manual local del equipo, documentación de la réplica e inspección de archivos de firmware."]="Manual local do equipamento, documentação da réplica e inspeção de arquivos de firmware.",
+        ["Ayuda, preferencias e información"]="Ajuda, preferências e informações",
+        ["GP-200 · Ayuda y preferencias"]="GP-200 · Ajuda e preferências",
+        ["Elegir manual…"]="Escolher manual…",["Informe de progreso"]="Relatório de progresso",
+        ["Fuentes y evidencias"]="Fontes e evidências",["Inspeccionar firmware BIN…"]="Inspecionar firmware BIN…",
+        ["Ver firmware aportado"]="Ver firmware fornecido",["Guardar informe…"]="Salvar relatório…",
+        ["Escala de interfaz:"]="Escala da interface:",["Idioma:"]="Idioma:",
+        ["Idioma guardado. Reinicia la aplicación para aplicarlo."]="Idioma salvo. Reinicie o aplicativo para aplicar.",
+        ["Banda {0} · Hz"]="Banda {0} · Hz",["Banda {0} · dB"]="Banda {0} · dB",["Banda {0} · Q"]="Banda {0} · Q",
+        ["Low Cut (19 = extremo mínimo)"]="Corte de graves (19 = mínimo)",
+        ["High Cut (20001 = extremo máximo)"]="Corte de agudos (20001 = máximo)",
+        ["Reset template…"]="Restaurar modelo…",["Reset footswitch template"]="Restaurar modelo de footswitch",
+        ["Input / Output Settings"]="Entrada / Saída",["USB Audio Settings"]="Áudio USB",
+        ["Auto Cab Match"]="CAB Automático",["Device Display"]="Tela do Equipamento",
+        ["Dry"]="Seco",["Wet"]="Processado",["Line"]="Linha",["Wait"]="Aguardar",["Initial"]="Inicial",
+        ["Tuner"]="Afinador",["Drum"]="Bateria",["Patch Mode"]="Modo Preset",["Stomp Mode"]="Modo Pedal",["User Mode"]="Modo Usuário",
+        ["Bank"]="Banco",["Bank +"]="Banco +",["Bank −"]="Banco −",["Bank -"]="Banco -",
+        ["Patch"]="Preset",["Patch +"]="Preset +",["Patch −"]="Preset −",
+        ["Patch A"]="Preset A",["Patch B"]="Preset B",["Patch C"]="Preset C",["Patch D"]="Preset D",
+        ["Internal"]="Interno",["External"]="Externo",["DIN Only"]="Somente DIN",["USB Only"]="Somente USB",["Mixed"]="Misto",
+        ["Sin asignar"]="Não atribuído",["Tipo {0:00}"]="Tipo {0:00}",["Banco {0:00}"]="Banco {0:00}",
+        ["Archivos locales"]="Arquivos locais",["GP-200 · 256 posiciones"]="GP-200 · 256 posições",
+        ["Todos los bancos"]="Todos os bancos",["All"]="Todos"
+    };
     static readonly Dictionary<string,string> Spanish=LoadSpanish();
+    static readonly KeyValuePair<string,string>[] EsPatterns=Spanish.Where(p=>p.Key.Contains("{0}")).OrderByDescending(p=>Regex.Replace(p.Key,@"\{\d+}","").Length).ToArray();
     static Dictionary<string,string> LoadSpanish()
     {
         var result=SpanishBuiltIn();

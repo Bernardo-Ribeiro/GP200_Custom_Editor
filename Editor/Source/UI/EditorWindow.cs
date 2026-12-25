@@ -50,12 +50,15 @@ public sealed class LibraryEntry:System.ComponentModel.INotifyPropertyChanged
         !Document.ToBytes().SequenceEqual(Original);
     static Catalog SharedCatalog=>CatalogRuntime.Current;
     public string LibraryName=>DeviceSlot.HasValue?new PresetDocument(Original).Name:Document.Name;
+    public string PositionLabel=>BankService.Position(DeviceSlot??Document.Index);
+    public string StyleLabel=>EffectDescriptions.StyleName(Document.PatchStyle);
+    public string ShortName=>LibraryName+(Dirty?" •":"");
     public override string ToString()=>$"{BankService.Position(DeviceSlot??Document.Index)}   {LibraryName}{(Dirty?DeviceSlot.HasValue?UiText.T("  • en edición"):"  •":"")}";
 }
 
 public sealed partial class EditorWindow:Window
 {
-    static readonly Brush BackgroundBrush=Brush("#10151C"),PanelBrush=Brush("#19212C"),TextBrush=Brush("#EAF0F7"),Muted=Brush("#91A1B4"),Accent=Brush("#70E0BA");
+    static readonly Brush BackgroundBrush=Brush("#29313e"),PanelBrush=Brush("#1f2633"),TextBrush=Brush("#e8eef7"),Muted=Brush("#98a4b8"),Accent=Brush("#3e7ce6");
     Catalog catalog=>current?.SceneFile?.Catalog??current?.PresetCatalog??CatalogRuntime.Current;
     readonly List<LibraryEntry> entries=[];
     readonly ListBox library=new();
@@ -68,7 +71,7 @@ public sealed partial class EditorWindow:Window
     readonly ContentControl presetSummary=new();
     readonly TextBox name=new(),volume=new(),tempo=new();
     LibraryEntry? current;
-    int selectedModule=3;
+    int selectedModule=0;
     bool updating;
     LiveEditing? live;
     LibraryEntry? liveEntry;
@@ -93,7 +96,9 @@ public sealed partial class EditorWindow:Window
     {
         this.autoConnect=autoConnect;
         Loaded+=async(_,_)=>{if(AppPreferences.ProfileSelectionRequired){status.Text=AppPreferences.LoadWarning??"Select device profile.";UiDialogs.Show(this,status.Text,"Device profile");}else await TryAutoConnect();};
-        Title=UiText.T("GP200 Replica · Editor local");Width=1380;Height=930;MinWidth=1080;MinHeight=760;
+        Title="GP-200";Width=1380;Height=820;MinWidth=1080;MinHeight=680;
+        WindowStyle=WindowStyle.None;ResizeMode=ResizeMode.CanResize;
+        System.Windows.Shell.WindowChrome.SetWindowChrome(this,new System.Windows.Shell.WindowChrome{CaptionHeight=0,ResizeBorderThickness=new Thickness(6),GlassFrameThickness=new Thickness(0),CornerRadius=new CornerRadius(0)});
         Background=BackgroundBrush;Foreground=TextBrush;FontFamily=new FontFamily("Segoe UI");FontSize=14;
         Resources.Add(typeof(Button),ButtonStyle());
         Resources.Add(typeof(TextBox),InputStyle());
@@ -101,13 +106,30 @@ public sealed partial class EditorWindow:Window
         Resources.Add(typeof(TabItem),TabStyle());
         var root=BuildModernShell();
         Content=root;
-        void ApplyScale(double scale){root.LayoutTransform=new ScaleTransform(scale,scale);Width=Math.Min(1380*scale,SystemParameters.WorkArea.Width);Height=Math.Min(930*scale,SystemParameters.WorkArea.Height);}
+        void ApplyMaximizePadding()
+        {
+            if(WindowState==WindowState.Maximized)
+            {
+                root.Margin=new Thickness(7,7,7,7);
+                MaxHeight=SystemParameters.WorkArea.Height+14;
+                MaxWidth=SystemParameters.WorkArea.Width+14;
+            }
+            else
+            {
+                root.Margin=new Thickness(0);
+                MaxHeight=double.PositiveInfinity;
+                MaxWidth=double.PositiveInfinity;
+            }
+        }
+        StateChanged+=(_,_)=>ApplyMaximizePadding();
+        ApplyMaximizePadding();
+        void ApplyScale(double scale){root.LayoutTransform=new ScaleTransform(scale,scale);Width=Math.Min(1380*scale,SystemParameters.WorkArea.Width);Height=Math.Min(820*scale,SystemParameters.WorkArea.Height);}
         applyInterfaceScale=ApplyScale;
         ApplyScale(AppPreferences.Load().ScalePercent/100.0);
         refreshTimer.Tick+=async(_,_)=>{if(live==null)await TryAutoConnect();else await PollDevice();UpdateModernConnection();await RefreshSceneToolbar();if(renderQueued&&!sliderGesture&&!liveBusy&&!livePump)Render();};refreshTimer.Start();Closed+=(_,_)=>refreshTimer.Stop();
         Closing+=(_,eventArgs)=>{if(liveBusy||loadingLibrary){eventArgs.Cancel=true;return;}if(entries.Any(e=>e.Dirty)&&UiDialogs.Show(this,UiText.T("Hay cambios locales sin exportar. ¿Cerrar?"),UiText.T("Cambios locales"),MessageBoxButton.YesNo,MessageBoxImage.Question)!=MessageBoxResult.Yes)eventArgs.Cancel=true;};
         foreach(string path in paths)Load(path);
-        RefreshLibrary();if(entries.Count>0){library.SelectedItem=entries[0];status.Text=UiText.T($"{entries.Count} presets abiertos. Los originales se conservan.");}else RenderEmpty();
+        RefreshLibrary();if(entries.Count>0){library.SelectedItem=entries[0];current=entries[0];Render();status.Text=UiText.T($"{entries.Count} presets abiertos. Los originales se conservan.");}else RenderEmpty();
     }
     static Brush Brush(string color)=>(Brush)new BrushConverter().ConvertFromString(color)!;
     static TextBlock Text(string value,double size=14,FontWeight? weight=null,Brush? brush=null)=>new(){Text=value,FontSize=size,FontWeight=weight??FontWeights.Normal,Foreground=brush??TextBrush,TextWrapping=TextWrapping.Wrap};
@@ -266,6 +288,22 @@ public sealed partial class EditorWindow:Window
         catch(Exception error){if(live==session){DeviceSession.Current.Reset();live=null;liveEntry=null;liveButton.Content=UiText.T("Conectar · edición en vivo");Title=UiText.T("GP200 Replica · Editor local");status.Text=UiText.T("Conexión interrumpida: ")+error.Message;}}
         finally{devicePollSchedule.Complete(DateTime.UtcNow,changed);polling=false;}
     }
+    DataTemplate? patchRowTemplate;
+    DataTemplate BuildPatchRowTemplate()
+    {
+        if(patchRowTemplate!=null)return patchRowTemplate;
+        var grid=new FrameworkElementFactory(typeof(Grid));
+        var c0=new FrameworkElementFactory(typeof(ColumnDefinition));c0.SetValue(ColumnDefinition.WidthProperty,new GridLength(40));
+        var c1=new FrameworkElementFactory(typeof(ColumnDefinition));c1.SetValue(ColumnDefinition.WidthProperty,new GridLength(1,GridUnitType.Star));
+        var c2=new FrameworkElementFactory(typeof(ColumnDefinition));c2.SetValue(ColumnDefinition.WidthProperty,new GridLength(50));
+        grid.AppendChild(c0);grid.AppendChild(c1);grid.AppendChild(c2);
+        var no=new FrameworkElementFactory(typeof(TextBlock));no.SetBinding(TextBlock.TextProperty,new System.Windows.Data.Binding(nameof(LibraryEntry.PositionLabel)));no.SetValue(TextBlock.FontSizeProperty,10.5d);no.SetValue(TextBlock.VerticalAlignmentProperty,VerticalAlignment.Center);
+        var nm=new FrameworkElementFactory(typeof(TextBlock));nm.SetBinding(TextBlock.TextProperty,new System.Windows.Data.Binding(nameof(LibraryEntry.ShortName)));nm.SetValue(TextBlock.FontSizeProperty,11d);nm.SetValue(TextBlock.TextTrimmingProperty,TextTrimming.CharacterEllipsis);nm.SetValue(TextBlock.VerticalAlignmentProperty,VerticalAlignment.Center);nm.SetValue(Grid.ColumnProperty,1);nm.SetValue(FrameworkElement.MarginProperty,new Thickness(2,0,4,0));
+        var st=new FrameworkElementFactory(typeof(TextBlock));st.SetBinding(TextBlock.TextProperty,new System.Windows.Data.Binding(nameof(LibraryEntry.StyleLabel)));st.SetValue(TextBlock.FontSizeProperty,10d);st.SetValue(TextBlock.OpacityProperty,0.85d);st.SetValue(TextBlock.HorizontalAlignmentProperty,HorizontalAlignment.Right);st.SetValue(TextBlock.VerticalAlignmentProperty,VerticalAlignment.Center);st.SetValue(Grid.ColumnProperty,2);
+        grid.AppendChild(no);grid.AppendChild(nm);grid.AppendChild(st);
+        patchRowTemplate=new DataTemplate(typeof(LibraryEntry)){VisualTree=grid};
+        return patchRowTemplate;
+    }
     void RefreshLibrary()
     {
         if(pressedDevicePreset!=null)return;
@@ -274,7 +312,8 @@ public sealed partial class EditorWindow:Window
         {
             var rows=VisibleEntries().ToList();foreach(var row in rows)row.RefreshDisplayLabel();
             rows=rows.Where(e=>e.DisplayLabel.Contains(search.Text,StringComparison.OrdinalIgnoreCase)).ToList();
-            library.DisplayMemberPath=nameof(LibraryEntry.DisplayLabel);
+            library.DisplayMemberPath="";
+            library.ItemTemplate=BuildPatchRowTemplate();
             if(library.ItemsSource is not List<LibraryEntry> old||!old.SequenceEqual(rows))library.ItemsSource=rows;
             if(current!=null&&library.Items.Contains(current))library.SelectedItem=current;
         }
@@ -286,22 +325,30 @@ public sealed partial class EditorWindow:Window
     {
         if(chainGesture){renderQueued=true;return;}
         if(current==null)return;renderQueued=false;
-        int tab=tabs.SelectedIndex;var doc=current.Document;title.Text=doc.Name+(current.Dirty?"  •":"");
+        int tab=tabs.SelectedIndex;var doc=current.Document;
+        title.Text=$"{BankService.Position(current.DeviceSlot??doc.Index)}   {doc.Name}{(current.Dirty?" •":"")}";
         subtitle.Text=UiText.T($"{(current==liveEntry&&live!=null?UiText.T("EN VIVO · "):"LOCAL · ")}{doc.Index/4+1:00}-{(char)('A'+doc.Index%4)}    ·    {doc.Tempo} BPM    ·    {Path.GetFileName(current.Path)}");
+        RenderEffectInfoPanel(doc);
         chain.Children.Clear();
-        double available=details.ActualWidth>0?details.ActualWidth:Width-410;
-        double blockWidth=Math.Max(66,(available-12*22-20)/11);
+        double available=details.ActualWidth>0?details.ActualWidth:Width-340;
+        double blockWidth=Math.Max(58,Math.Floor((available-12*16-36)/11));
         int chainPosition=0;
         bool parallel=catalog.IsMx42&&ChainRouting.Enabled(doc.FxLoopMode);
+        if(chainSignalLine!=null)chainSignalLine.Visibility=parallel?Visibility.Collapsed:Visibility.Visible;
+        if(details.RowDefinitions.Count>=2)
+        {
+            details.RowDefinitions[1].Height=parallel?GridLength.Auto:new GridLength(34,GridUnitType.Star);
+            details.RowDefinitions[1].MinHeight=parallel?270:166;
+        }
         if(parallel)chain.Children.Add(BuildParallelChain(doc,available));
         foreach(byte module in parallel?Array.Empty<byte>():doc.Chain)
         {
             AddGap(chainPosition++);
             if(module>=11){chain.Children.Add(Text(UiText.T($"Módulo {module}")));continue;}
             var effect=doc.GetEffect(module);var algorithm=catalog.Find(module,effect.Code);
-            var text=new StackPanel();var icon=ChainVisual(doc,module,68);
-            if(icon!=null){icon.HorizontalAlignment=HorizontalAlignment.Stretch;icon.Width=blockWidth-6;icon.Margin=new Thickness(0);text.Children.Add(icon);}else text.Children.Add(Text(EffectLabel(doc,module),12,FontWeights.Bold,effect.Enabled?Accent:Muted));
-            var button=new Button{Content=text,Width=blockWidth,Height=82,Margin=new Thickness(0),Background=module==selectedModule?Brush("#1A4B4E"):Brush("#151E28"),Padding=new Thickness(2)};
+            var text=new StackPanel{VerticalAlignment=VerticalAlignment.Center};var icon=ChainVisual(doc,module,62);
+            if(icon!=null){icon.HorizontalAlignment=HorizontalAlignment.Center;icon.Margin=new Thickness(0);text.Children.Add(icon);}else text.Children.Add(EffectDescriptions.MiniPedalFallback(EffectLabel(doc,module),48));
+            var button=new Button{Content=text,Width=blockWidth,Height=78,Margin=new Thickness(0),Background=module==selectedModule?new LinearGradientBrush(Color.FromArgb(145,62,124,230),Color.FromArgb(95,38,78,158),90):Brushes.Transparent,BorderBrush=module==selectedModule?Brush("#5f9dff"):Brushes.Transparent,BorderThickness=new Thickness(module==selectedModule?1:0),Padding=new Thickness(2)};
             button.ToolTip=UiText.T($"{EffectLabel(doc,module)} · {algorithm?.Name}\nArrastra el bloque a otra posición.");
             button.AllowDrop=true;Point? dragStart=null;
             button.LostMouseCapture+=(_,_)=>dragStart=null;
@@ -317,19 +364,20 @@ public sealed partial class EditorWindow:Window
             int blockPosition=chainPosition-1;
             ConfigureChainDrop(button,args=>blockPosition+(args.GetPosition(button).X>button.ActualWidth/2?1:0));
             button.Click+=(_,_)=>{selectedModule=module;algorithmFilter="";Render();tabs.SelectedIndex=0;};
-            var block=new StackPanel{Tag=$"chain-module-{module}"};var bypass=new CheckBox{Style=(Style)Resources["ChainToggle"],Content=EffectLabel(doc,module),IsChecked=algorithm?.IsNone==true?false:effect.Enabled,IsEnabled=algorithm?.IsNone!=true,Foreground=TextBrush,Margin=new Thickness(5,2,0,5)};
+            var block=new StackPanel{Tag=$"chain-module-{module}"};var bypass=new CheckBox{Style=(Style)Resources["ChainTabToggle"],Content=EffectLabel(doc,module),IsChecked=algorithm?.IsNone==true?false:effect.Enabled,IsEnabled=algorithm?.IsNone!=true,Foreground=TextBrush,HorizontalAlignment=HorizontalAlignment.Center,Margin=new Thickness(0,2,0,4)};
             if(catalog.IsMx42&&ChainRouting.Enabled(doc.FxLoopMode)){string group=blockPosition<doc.RoutingRaw[0]?"IN":blockPosition<ChainRouting.Boundary(doc)?"A":blockPosition<doc.RoutingRaw[1]?"B":"OUT";block.Children.Add(Text(group,10,FontWeights.Bold,group=="A"?Accent:group=="B"?Brush("#BD9EFF"):Muted));}
             bypass.Click+=(_,_)=>Guard(()=>Edit(d=>{var e=d.GetEffect(module);d.SetEffect(module,bypass.IsChecked==true,e.Parameters);}));block.Children.Add(bypass);block.Children.Add(button);
             var modelText=new FrameworkElementFactory(typeof(TextBlock));
             modelText.SetBinding(TextBlock.TextProperty,new System.Windows.Data.Binding("Name"));
-            modelText.SetValue(TextBlock.TextWrappingProperty,TextWrapping.Wrap);
-            var choices=new ComboBox{Tag=$"chain-model-{module}",ItemsSource=catalog.ForEffect(module,effect.Code),ItemTemplate=new DataTemplate{VisualTree=modelText},SelectedValuePath=nameof(AlgorithmInfo.Code),SelectedValue=effect.Code,Width=blockWidth,MinHeight=43,Margin=new Thickness(0,5,0,0),ToolTip=algorithm?.Name};
+            modelText.SetValue(TextBlock.TextWrappingProperty,TextWrapping.NoWrap);
+            modelText.SetValue(TextBlock.TextTrimmingProperty,TextTrimming.CharacterEllipsis);
+            var choices=new ComboBox{Tag=$"chain-model-{module}",ItemsSource=catalog.ForEffect(module,effect.Code),ItemTemplate=new DataTemplate{VisualTree=modelText},SelectedValuePath=nameof(AlgorithmInfo.Code),SelectedValue=effect.Code,Width=blockWidth,MinHeight=26,Margin=new Thickness(0,5,0,0),ToolTip=algorithm?.Name};
             choices.SelectionChanged+=(_,_)=>{if(ReferenceEquals(block.Parent,chain)&&choices.SelectedItem is AlgorithmInfo choice&&current!=null){selectedModule=module;algorithmFilter="";var editable=current==liveEntry&&desiredLive!=null?desiredLive:current.Document;if(editable.GetEffect(module).Code!=choice.Code)Guard(()=>Edit(d=>d.SetAlgorithm(module,choice)));if(!sliderGesture)Render();else renderQueued=true;}};block.Children.Add(choices);chain.Children.Add(block);
         }
         if(!parallel)AddGap(chainPosition);
         void AddGap(int position)
         {
-            var gap=new StackPanel{Tag=$"chain-gap-{position}",MinWidth=22,MinHeight=96,VerticalAlignment=VerticalAlignment.Center,Background=Brushes.Transparent,AllowDrop=true};
+            var gap=new StackPanel{Tag=$"chain-gap-{position}",MinWidth=16,MinHeight=86,VerticalAlignment=VerticalAlignment.Center,Background=Brushes.Transparent,AllowDrop=true};
             foreach(bool returnNode in new[]{false,true})
                 if(doc.RoutingRaw[returnNode?1:0]==position)
                 {
@@ -349,7 +397,7 @@ public sealed partial class EditorWindow:Window
         RenderWorkspacePanels();
         RenderChainControls();
     }
-    void AddTab(string title,UIElement content)=>tabs.Items.Add(new TabItem{Header=UiText.T(title),Content=new ScrollViewer{VerticalScrollBarVisibility=ScrollBarVisibility.Auto,Content=content,Padding=new Thickness(16)}});
+    void AddTab(string title,UIElement content)=>tabs.Items.Add(new TabItem{Header=UiText.T(title),Content=new ScrollViewer{VerticalScrollBarVisibility=ScrollBarVisibility.Auto,Content=content,Padding=new Thickness(8,6,6,6)}});
     StackPanel Section(string title,string description)
     {
         var p=new StackPanel();p.Children.Add(Text(title,22,FontWeights.SemiBold));var descriptionLabel=Text(description,13,FontWeights.Normal,Muted);descriptionLabel.Margin=new Thickness(0,7,0,22);p.Children.Add(descriptionLabel);return p;
@@ -398,35 +446,75 @@ public sealed partial class EditorWindow:Window
         byte[] order=current!.Document.Chain;int position=Array.IndexOf(order,(byte)selectedModule),target=position+direction;
         if(position<0||target<0||target>=order.Length)return;(order[position],order[target])=(order[target],order[position]);Edit(d=>d.SetChain(order));
     }
+    void RenderEffectInfoPanel(PresetDocument doc)
+    {
+        var eff=doc.GetEffect(selectedModule);
+        var alg=catalog.Find(selectedModule,eff.Code);
+        string modLabel=EffectLabel(doc,selectedModule);
+        string displayName=alg?.Name??modLabel;
+        var stack=new StackPanel{VerticalAlignment=VerticalAlignment.Stretch};
+        // Stylized large title
+        var bigTitle=new TextBlock
+        {
+            Text=displayName,
+            FontSize=28,
+            FontStyle=FontStyles.Italic,
+            FontWeight=FontWeights.SemiBold,
+            FontFamily=new FontFamily("Georgia, Segoe UI"),
+            Foreground=Brush("#e6edf7"),
+            TextAlignment=TextAlignment.Center,
+            TextTrimming=TextTrimming.CharacterEllipsis,
+            Margin=new Thickness(0,8,0,2)
+        };
+        stack.Children.Add(bigTitle);
+        // Subtitle framed by horizontal rules (— Boost —)
+        var subRow=new Grid{Margin=new Thickness(10,0,10,16)};
+        subRow.ColumnDefinitions.Add(new());
+        subRow.ColumnDefinitions.Add(new(){Width=GridLength.Auto});
+        subRow.ColumnDefinitions.Add(new());
+        subRow.Children.Add(new Border{Height=1,Background=Brush("#4d5a70"),VerticalAlignment=VerticalAlignment.Center});
+        var subTxt=new TextBlock{Text=displayName,FontSize=11,FontStyle=FontStyles.Italic,Foreground=Brush("#9fb0c8"),Margin=new Thickness(8,0,8,0)};
+        Grid.SetColumn(subTxt,1);subRow.Children.Add(subTxt);
+        var rightLine=new Border{Height=1,Background=Brush("#4d5a70"),VerticalAlignment=VerticalAlignment.Center};
+        Grid.SetColumn(rightLine,2);subRow.Children.Add(rightLine);
+        stack.Children.Add(subRow);
+        // Scrollable description text
+        var desc=new TextBlock
+        {
+            Text=EffectDescriptions.Describe(alg,modLabel),
+            FontSize=12.5,
+            LineHeight=20,
+            Foreground=Brush("#d5dfed"),
+            TextWrapping=TextWrapping.Wrap,
+            Margin=new Thickness(4,0,4,0)
+        };
+        stack.Children.Add(new ScrollViewer{Content=desc,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,MaxHeight=220});
+        effectInfoHost.Content=stack;
+    }
     UIElement EffectPanel()
     {
         var effect=current!.Document.GetEffect(selectedModule);var algorithm=catalog.Find(selectedModule,effect.Code);
-        var p=new StackPanel();p.Children.Add(Text($"{EffectLabel(current.Document,selectedModule)} / {algorithm?.Name??UiText.T("Algoritmo desconocido")}",21,FontWeights.SemiBold));
-        if(catalog.IsMx42&&algorithm?.ParametersKnown!=true)p.Children.Add(Text("Custom: import matching parameter metadata in Settings > Device profile.",12,FontWeights.Normal,Muted));
-        if(algorithm?.IsNone==true)
-        {
-            var empty=ChainVisual(current.Document,selectedModule,120);empty.Margin=new Thickness(0,18,0,18);p.Children.Add(empty);
-            p.Children.Add(Text("Choose a family and effect to add this block.",12,FontWeights.Normal,Muted));
-        }
-        else if(algorithm!=null&&EffectArtwork.Load(EffectArtwork.EffectPath(algorithm),190) is Image artwork)
-        {
-            artwork.Width=double.NaN;artwork.MaxWidth=330;artwork.Height=155;artwork.Stretch=Stretch.Uniform;artwork.HorizontalAlignment=HorizontalAlignment.Center;artwork.Margin=new Thickness(0,12,0,14);artwork.ToolTip=algorithm.Name;p.Children.Add(artwork);
-        }
+        string modLabel=EffectLabel(current.Document,selectedModule);
+        bool isWideHead=modLabel is "AMP" or "CAB";
+        Grid.SetColumnSpan(tabs,isWideHead?2:1);
+        if(effectInfoBorder!=null)effectInfoBorder.Visibility=isWideHead?Visibility.Collapsed:Visibility.Visible;
+
         int module=selectedModule;
-        var inputs=new TextBox[15];var visible=new System.Windows.Controls.Primitives.UniformGrid{Columns=3};
-        visible.SizeChanged+=(_,e)=>visible.Columns=e.NewSize.Width<240?1:e.NewSize.Width<360?2:3;
-        // Render in display order while indexing values and edits by physical word.
+        var inputs=new TextBox[15];
+        var visible=new System.Windows.Controls.Primitives.UniformGrid{Columns=isWideHead?6:3,VerticalAlignment=VerticalAlignment.Center,HorizontalAlignment=HorizontalAlignment.Stretch};
+        int visibleCount=0;
         foreach(int i in algorithm is {FamilyId:11,Parameters.Count:5} or {IsPeq:true}
             ? algorithm.Parameters.Select(p=>p.Slot).Union(Enumerable.Range(0,15))
             : Enumerable.Range(0,15))
         {
             var parameter=algorithm?.Parameters.FirstOrDefault(x=>x.Slot==i);
             inputs[i]=new TextBox{Text=parameter?.EditText(effect.Parameters[i])??effect.Parameters[i].ToString("R",CultureInfo.InvariantCulture),Tag=$"parameter-{i}",ToolTip=parameter==null?UiText.T("Parámetro conservado sin etiqueta"):UiText.T($"{parameter.Kind} · rango visual: {parameter.Range} {parameter.Unit}")};
-            if(parameter==null)continue; // Preserve unknown values in the document without exposing internal controls.
-            var card=new StackPanel{Margin=new Thickness(4,0,4,9),IsEnabled=!(catalog.IsMx42&&current==liveEntry&&live!=null&&module==10&&i==12&&!Mx42Integration.Supports(Mx42Capability.SlotElevenParameter12))};
-            var label=Text(parameter.Name,12);label.TextAlignment=TextAlignment.Center;label.Margin=new Thickness(0,0,0,2);card.Children.Add(label);
+            if(parameter==null)continue;
+            visibleCount++;
+            var card=new StackPanel{Margin=new Thickness(3,2,3,4),VerticalAlignment=VerticalAlignment.Center,IsEnabled=!(catalog.IsMx42&&current==liveEntry&&live!=null&&module==10&&i==12&&!Mx42Integration.Supports(Mx42Capability.SlotElevenParameter12))};
+            var label=Text(parameter.Name,11,FontWeights.Medium,isWideHead?Brush("#dfe6f0"):Brush("#d6e0f0"));label.TextAlignment=TextAlignment.Center;label.TextWrapping=TextWrapping.NoWrap;label.TextTrimming=TextTrimming.CharacterEllipsis;label.Margin=new Thickness(0,0,0,3);card.Children.Add(label);
             int slot=i;
-            card.ToolTip=card.IsEnabled?"Double-click to restore the default value.":"MX42 legacy USB receiver reserves this word in slot 11. Read-only control.";
+            card.ToolTip=card.IsEnabled?UiText.L("Double-click to restore the default value.","Doble clic para restaurar el valor predeterminado.","Clique duas vezes para restaurar o valor padrão."):UiText.L("Reserved word in slot 11. Read-only control.","Palabra reservada en slot 11. Solo lectura.","Palavra reservada no slot 11. Somente leitura.");
             card.PreviewMouseLeftButtonDown+=(_,args)=>
             {
                 if(args.ClickCount!=2)return;
@@ -440,12 +528,15 @@ public sealed partial class EditorWindow:Window
             };
             if(parameter.Kind=="Switch")
             {
-                var toggle=new CheckBox{Content=parameter.Name,IsChecked=effect.Parameters[i]>0,Foreground=TextBrush,Margin=new Thickness(0,6,0,8)};
-                toggle.Click+=(_,_)=>Guard(()=>Edit(d=>d.SetParameter(module,slot,toggle.IsChecked==true?1:0,catalog)));card.Children.Add(toggle);
+                bool isOn=effect.Parameters[i]>0;
+                var ledBar=new Border{Width=26,Height=3.5,CornerRadius=new CornerRadius(1.5),Background=isOn?Brush("#5da0ff"):Brush("#232c3b"),BorderBrush=isOn?Brush("#9cc6ff"):Brush("#141922"),BorderThickness=new Thickness(0.5),HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center};
+                var pushBtn=new Button{Width=56,Height=24,Padding=new Thickness(0),Margin=new Thickness(0,4,0,4),Background=new LinearGradientBrush(Color.FromRgb(42,50,64),Color.FromRgb(22,27,36),90),BorderBrush=Brush("#4d5970"),Content=ledBar};
+                pushBtn.Click+=(_,_)=>Guard(()=>Edit(d=>d.SetParameter(module,slot,isOn?0:1,catalog)));
+                card.Children.Add(pushBtn);
             }
             else if(parameter.Kind=="Combox"&&parameter.Menus.Count>0)
             {
-                var menu=new ComboBox{ItemsSource=parameter.Menus,DisplayMemberPath="Name",SelectedItem=parameter.Menus.FirstOrDefault(m=>m.Value==effect.Parameters[slot]),Margin=new Thickness(0,4,0,8)};
+                var menu=new ComboBox{ItemsSource=parameter.Menus,DisplayMemberPath="Name",SelectedItem=parameter.Menus.FirstOrDefault(m=>m.Value==effect.Parameters[slot]),Margin=new Thickness(2,6,2,6)};
                 menu.SelectionChanged+=(_,_)=>{if(menu.SelectedItem is ParameterMenu choice)Guard(()=>Edit(d=>d.SetParameter(module,slot,choice.Value,catalog)));};card.Children.Add(menu);
             }
             else
@@ -454,25 +545,147 @@ public sealed partial class EditorWindow:Window
                 if(float.IsFinite(effect.Parameters[i])&&high>low&&effect.Parameters[i]>=low&&effect.Parameters[i]<=high)
                 {
                     double step=parameter.Bind>=0&&parameter.Bind<15&&effect.Parameters[parameter.Bind]>0?1:Math.Max(parameter.Number("step",1),.0001f);
-                    var slider=new RotaryKnob{Tag=$"knob-{module}-{slot}",Minimum=low,Maximum=high,Value=effect.Parameters[i],TickFrequency=step,PeqWord=parameter.IsPeq?slot:null,IsSnapToTickEnabled=true,Margin=new Thickness(0,0,0,1),HorizontalAlignment=HorizontalAlignment.Center,ToolTip=parameter.Name+" · "+UiText.T("Arrastra verticalmente o usa la rueda; también puedes escribir el valor.")};
+                    var slider=new RotaryKnob{Tag=$"knob-{module}-{slot}",Minimum=low,Maximum=high,Value=effect.Parameters[i],TickFrequency=step,PeqWord=parameter.IsPeq?slot:null,IsSnapToTickEnabled=true,Margin=new Thickness(0,0,0,2),HorizontalAlignment=HorizontalAlignment.Center,ToolTip=parameter.Name+" · "+UiText.T("Arrastra verticalmente o usa la rueda; también puedes escribir el valor.")};
                     slider.ValueChanged+=(_,args)=>inputs[slot].Text=parameter.EditText((float)args.NewValue);
                     AddDelayedSlider(slider,value=>Edit(d=>d.SetParameter(module,slot,(float)value,catalog)));card.Children.Add(slider);
                 }
+                inputs[i].Width=46;inputs[i].Height=21;inputs[i].Padding=new Thickness(3,1,3,1);inputs[i].FontSize=10.5;inputs[i].Background=Brush("#12171f");inputs[i].BorderBrush=Brush("#3a4557");inputs[i].VerticalContentAlignment=VerticalAlignment.Center;inputs[i].HorizontalAlignment=HorizontalAlignment.Center;inputs[i].TextAlignment=TextAlignment.Center;
+                AutoText(inputs[i],()=>Edit(d=>{
+                    string text=inputs[slot].Text.Trim();
+                    if(parameter.IsPeq&&text==parameter.EditText(effect.Parameters[slot]))return;
+                    float value=parameter.IsPeq&&slot is 0 or 13&&text.Equals("OFF",StringComparison.OrdinalIgnoreCase)
+                        ?(slot==0?19:20001):ParseNumber(text);
+                    d.SetParameter(module,slot,value,catalog);
+                }));card.Children.Add(inputs[i]);
+                if(!parameter.IsPeq)inputs[i].KeyDown+=(_,args)=>{if(args.Key==System.Windows.Input.Key.Enter)Guard(()=>Edit(d=>d.SetParameter(module,slot,ParseNumber(inputs[slot].Text),catalog)));};
             }
-            inputs[i].Width=56;inputs[i].Height=25;inputs[i].Padding=new Thickness(4,2,4,2);inputs[i].FontSize=11;inputs[i].VerticalContentAlignment=VerticalAlignment.Center;inputs[i].HorizontalAlignment=HorizontalAlignment.Center;inputs[i].TextAlignment=TextAlignment.Center;
-            AutoText(inputs[i],()=>Edit(d=>{
-                string text=inputs[slot].Text.Trim();
-                if(parameter.IsPeq&&text==parameter.EditText(effect.Parameters[slot]))return;
-                float value=parameter.IsPeq&&slot is 0 or 13&&text.Equals("OFF",StringComparison.OrdinalIgnoreCase)
-                    ?(slot==0?19:20001):ParseNumber(text);
-                d.SetParameter(module,slot,value,catalog);
-            }));card.Children.Add(inputs[i]);
-            if(!parameter.IsPeq)inputs[i].KeyDown+=(_,args)=>{if(args.Key==System.Windows.Input.Key.Enter)Guard(()=>Edit(d=>d.SetParameter(module,slot,ParseNumber(inputs[slot].Text),catalog)));};
             visible.Children.Add(card);
         }
-        p.Children.Add(visible);
-        var applyParameters=Button(UiText.T("Aplicar parámetros"),()=>{var values=inputs.Select(x=>ParseNumber(x.Text)).ToArray();Edit(d=>d.SetEffect(selectedModule,d.GetEffect(selectedModule).Enabled,values));});applyParameters.Tag="apply-parameters";applyParameters.Visibility=Visibility.Collapsed;p.Children.Add(applyParameters);
-        return p;
+
+        var applyParameters=Button(UiText.T("Aplicar parámetros"),()=>{var values=inputs.Select(x=>ParseNumber(x.Text)).ToArray();Edit(d=>d.SetEffect(selectedModule,d.GetEffect(selectedModule).Enabled,values));});applyParameters.Tag="apply-parameters";applyParameters.Visibility=Visibility.Collapsed;
+
+        if(isWideHead)
+        {
+            visible.Columns=Math.Max(1,Math.Min(6,visibleCount));
+            // Wide horizontal AMP / CAB head chassis matching official GP-200
+            var headChassis=new Border
+            {
+                CornerRadius=new CornerRadius(12),
+                Padding=new Thickness(8),
+                Margin=new Thickness(4,6,4,4),
+                Background=new LinearGradientBrush(Color.FromRgb(42,45,50),Color.FromRgb(18,20,24),90),
+                BorderBrush=Brush("#5a6370"),
+                BorderThickness=new Thickness(1.5),
+                HorizontalAlignment=HorizontalAlignment.Stretch,
+                VerticalAlignment=VerticalAlignment.Stretch
+            };
+            var headDock=new DockPanel{LastChildFill=true};
+            // Bottom brushed metal knob panel strip (single horizontal row of up to 6 knobs)
+            var controlStrip=new Border
+            {
+                CornerRadius=new CornerRadius(0,0,7,7),
+                Background=new LinearGradientBrush(Color.FromRgb(92,98,106),Color.FromRgb(46,50,56),90),
+                BorderBrush=Brush("#2a2f36"),
+                BorderThickness=new Thickness(0,1.5,0,0),
+                Padding=new Thickness(12,8,12,8),
+                Child=visible
+            };
+            DockPanel.SetDock(controlStrip,Dock.Bottom);headDock.Children.Add(controlStrip);
+
+            // Top black grille face with BIG hero amp/cab artwork + description
+            var grille=new Border
+            {
+                CornerRadius=new CornerRadius(7,7,0,0),
+                Background=new LinearGradientBrush(Color.FromRgb(14,16,20),Color.FromRgb(24,27,32),90),
+                BorderBrush=Brush("#363d47"),
+                BorderThickness=new Thickness(1),
+                Padding=new Thickness(14,10,14,10),
+                Margin=new Thickness(0,0,0,1)
+            };
+            var gGrid=new Grid();
+            gGrid.ColumnDefinitions.Add(new(){Width=new GridLength(1.15,GridUnitType.Star)});
+            gGrid.ColumnDefinitions.Add(new(){Width=new GridLength(14)});
+            gGrid.ColumnDefinitions.Add(new(){Width=new GridLength(1,GridUnitType.Star)});
+            if(algorithm?.IsNone!=true&&algorithm!=null&&EffectArtwork.Load(EffectArtwork.EffectPath(algorithm),260) is Image headArt)
+            {
+                headArt.Width=double.NaN;headArt.MaxWidth=360;headArt.Height=195;headArt.Stretch=Stretch.Uniform;headArt.HorizontalAlignment=HorizontalAlignment.Center;headArt.VerticalAlignment=VerticalAlignment.Center;headArt.Margin=new Thickness(0);headArt.ToolTip=algorithm.Name;
+                gGrid.Children.Add(headArt);
+            }
+            else
+            {
+                var bigName=new TextBlock{Text=algorithm?.Name??modLabel,FontSize=38,FontWeight=FontWeights.Bold,Foreground=Brush("#e8eef7"),HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center};
+                gGrid.Children.Add(bigName);
+            }
+            var infoSide=new StackPanel{VerticalAlignment=VerticalAlignment.Center};
+            infoSide.Children.Add(new TextBlock{Text=algorithm?.Name??modLabel,FontSize=24,FontWeight=FontWeights.Bold,Foreground=Brush("#f0f4fa"),Margin=new Thickness(0,0,0,8)});
+            infoSide.Children.Add(new TextBlock{Text=EffectDescriptions.Describe(algorithm,modLabel),FontSize=13,LineHeight=21,Foreground=Brush("#cfd8e6"),TextWrapping=TextWrapping.Wrap});
+            Grid.SetColumn(infoSide,2);gGrid.Children.Add(infoSide);
+            grille.Child=gGrid;
+            headDock.Children.Add(grille);
+            headChassis.Child=headDock;
+            var wrapHead=new Grid();wrapHead.Children.Add(headChassis);wrapHead.Children.Add(applyParameters);
+            return wrapHead;
+        }
+
+        // Narrow vertical metallic stompbox chassis for pedals (PRE, DST, MOD, DLY, RVB, etc.)
+        var chassis=new Border
+        {
+            CornerRadius=new CornerRadius(14),
+            Padding=new Thickness(7),
+            Margin=new Thickness(2,4,2,4),
+            Background=new LinearGradientBrush(Color.FromRgb(186,192,202),Color.FromRgb(110,118,132),90),
+            BorderBrush=Brush("#5c6575"),
+            BorderThickness=new Thickness(1.5),
+            HorizontalAlignment=HorizontalAlignment.Stretch,
+            VerticalAlignment=VerticalAlignment.Stretch
+        };
+        var faceplate=new Border
+        {
+            CornerRadius=new CornerRadius(10),
+            Padding=new Thickness(12,12,12,10),
+            Background=new LinearGradientBrush(Color.FromRgb(22,28,38),Color.FromRgb(13,17,24),90),
+            BorderBrush=Brush("#2f394a"),
+            BorderThickness=new Thickness(1)
+        };
+        var inner=new DockPanel{LastChildFill=true};
+
+        bool hasPedalArt=algorithm?.IsNone!=true&&algorithm!=null&&EffectArtwork.Load(EffectArtwork.EffectPath(algorithm),220) is Image;
+        if(hasPedalArt&&algorithm!=null&&EffectArtwork.Load(EffectArtwork.EffectPath(algorithm),220) is Image pedalArt)
+        {
+            pedalArt.Width=double.NaN;pedalArt.MaxWidth=265;pedalArt.Height=155;pedalArt.Stretch=Stretch.Uniform;
+            pedalArt.HorizontalAlignment=HorizontalAlignment.Center;pedalArt.Margin=new Thickness(0,2,0,8);pedalArt.ToolTip=algorithm.Name;
+            DockPanel.SetDock(pedalArt,Dock.Top);inner.Children.Add(pedalArt);
+        }
+        else
+        {
+            var footer=new StackPanel{Margin=new Thickness(0,8,0,0),HorizontalAlignment=HorizontalAlignment.Center};
+            footer.Children.Add(new TextBlock
+            {
+                Text=algorithm?.Name??modLabel,
+                FontSize=24,
+                FontStyle=FontStyles.Italic,
+                FontWeight=FontWeights.SemiBold,
+                FontFamily=new FontFamily("Georgia, Segoe UI"),
+                Foreground=Brush("#e8eef7"),
+                TextAlignment=TextAlignment.Center
+            });
+            var fRule=new Grid{Width=150,Margin=new Thickness(0,2,0,0)};
+            fRule.ColumnDefinitions.Add(new());fRule.ColumnDefinitions.Add(new(){Width=GridLength.Auto});fRule.ColumnDefinitions.Add(new());
+            fRule.Children.Add(new Border{Height=1,Background=Brush("#6b788e"),VerticalAlignment=VerticalAlignment.Center});
+            var fSub=new TextBlock{Text=modLabel,FontSize=10,FontStyle=FontStyles.Italic,Foreground=Brush("#9aa8bc"),Margin=new Thickness(6,0,6,0)};
+            Grid.SetColumn(fSub,1);fRule.Children.Add(fSub);
+            var fRight=new Border{Height=1,Background=Brush("#6b788e"),VerticalAlignment=VerticalAlignment.Center};
+            Grid.SetColumn(fRight,2);fRule.Children.Add(fRight);
+            footer.Children.Add(fRule);
+            DockPanel.SetDock(footer,Dock.Bottom);inner.Children.Add(footer);
+        }
+
+        visible.Columns=visibleCount<=3?Math.Max(1,visibleCount):3;
+        inner.Children.Add(visible);
+        faceplate.Child=inner;
+        chassis.Child=faceplate;
+        var wrap=new Grid();wrap.Children.Add(chassis);wrap.Children.Add(applyParameters);
+        return wrap;
     }
     void AutoText(TextBox box,Action commit,bool reusable=false,Func<bool>? suppress=null)
     {

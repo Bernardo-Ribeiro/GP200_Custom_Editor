@@ -21,25 +21,23 @@ public sealed class Mx42NamWindow:Window
 
     {
 
-        EditorWindow.StyleDialog(this);Title="Load NAM";Width=600;SizeToContent=SizeToContent.Height;MaxHeight=690;WindowStartupLocation=WindowStartupLocation.CenterOwner;
+        EditorWindow.StyleDialog(this);Title=UiText.L("Load NAM · 32 slots","Cargar NAM · 32 slots","Carregar NAM · 32 slots");Width=600;Height=440;
 
-        var panel=new StackPanel{Margin=new Thickness(16)};Content=new ScrollViewer{Content=panel,VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
+        var panel=new StackPanel{Margin=new Thickness(22,18,22,18)};
 
-        panel.Children.Add(new TextBlock{Text="Load NAM · 32 slots",FontSize=18,Margin=new Thickness(0,0,0,8)});
+        panel.Children.Add(new TextBlock{Text=T("Native A2 Lite · 48 kHz. Original Input/Output controls and audio engine are retained. No CLO conversion.","A2 Lite nativo · 48 kHz. Conserva Input/Output y el motor de audio original. Sin conversión CLO."),TextWrapping=TextWrapping.Wrap,Foreground=ModalChrome.TextMuted,FontSize=11.5,Margin=new Thickness(0,0,0,12)});
 
-        panel.Children.Add(new TextBlock{Text=T("Native A2 Lite · 48 kHz. Original Input/Output controls and audio engine are retained. No CLO conversion.","A2 Lite nativo · 48 kHz. Conserva Input/Output y el motor de audio original. Sin conversión CLO."),TextWrapping=TextWrapping.Wrap});
+        var row=new DockPanel{Margin=new Thickness(0,0,0,14)};var browse=Add(T("Browse…","Examinar…"),()=>{var dialog=new OpenFileDialog{Filter="Neural Amp Modeler|*.nam",CheckFileExists=true};if(dialog.ShowDialog(this)==true){file.Text=dialog.FileName;name.Text=new string(Path.GetFileNameWithoutExtension(file.Text).Select(c=>char.IsAsciiLetterOrDigit(c)||c is ' ' or '_' or '-'?c:'_').Take(16).ToArray()).Trim();}return Task.CompletedTask;});browse.Margin=new Thickness(8,0,0,0);DockPanel.SetDock(browse,Dock.Right);row.Children.Add(browse);file.Background=ModalChrome.InputBg;file.BorderBrush=ModalChrome.InputBorder;row.Children.Add(file);panel.Children.Add(row);
 
-        var row=new DockPanel{Margin=new Thickness(0,12,0,10)};var browse=Add(T("Browse…","Examinar…"),()=>{var dialog=new OpenFileDialog{Filter="Neural Amp Modeler|*.nam",CheckFileExists=true};if(dialog.ShowDialog(this)==true){file.Text=dialog.FileName;name.Text=new string(Path.GetFileNameWithoutExtension(file.Text).Select(c=>char.IsAsciiLetterOrDigit(c)||c is ' ' or '_' or '-'?c:'_').Take(16).ToArray()).Trim();}return Task.CompletedTask;});DockPanel.SetDock(browse,Dock.Right);row.Children.Add(browse);row.Children.Add(file);panel.Children.Add(row);
+        panel.Children.Add(new TextBlock{Text=T("Destination NAM slot","Posición NAM destino"),Foreground=ModalChrome.TextLabel,FontSize=12,Margin=new Thickness(0,0,0,5)});destination.Height=28;destination.Margin=new Thickness(0,0,0,14);panel.Children.Add(destination);destination.SelectionChanged+=(_,_)=>{UpdateLoad();ShowAvailability();};
 
-        panel.Children.Add(new TextBlock{Text=T("Destination NAM slot","Posición NAM destino")});panel.Children.Add(destination);destination.SelectionChanged+=(_,_)=>{UpdateLoad();ShowAvailability();};
+        panel.Children.Add(new TextBlock{Text=T("Name · 1–16 letters, numbers, spaces, _ or -","Nombre · 1–16 letras, números, espacios, _ o -"),Foreground=ModalChrome.TextLabel,FontSize=12,Margin=new Thickness(0,0,0,5)});name.Background=ModalChrome.InputBg;name.BorderBrush=ModalChrome.InputBorder;name.Margin=new Thickness(0,0,0,12);panel.Children.Add(name);
 
-        panel.Children.Add(new TextBlock{Text=T("Name · 1–16 letters, numbers, spaces, _ or -","Nombre · 1–16 letras, números, espacios, _ o -"),Margin=new Thickness(0,10,0,4)});panel.Children.Add(name);
-
-        var actions=new WrapPanel{Margin=new Thickness(0,12,0,0)};
+        var actions=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right};
 
 
 
-        load=Add("Load",async()=>
+        load=Add(UiText.L("Load","Cargar","Carregar"),async()=>
 
         {
 
@@ -53,7 +51,7 @@ public sealed class Mx42NamWindow:Window
 
             await Mx42NamService.Upload(file.Text,slot.Index,name.Text,new Progress<string>(x=>status.Text=x));await Read();status.Text=T("NAM loaded and full physical readback verified. No preset was selected or saved.","NAM cargado y lectura física íntegra verificada. No se seleccionó ni guardó ningún preset.");
 
-        });actions.Children.Add(load);
+        });ModalChrome.MakePrimary(load);
         rename=Add(T("Rename installed NAM","Renombrar NAM instalado"),async()=>
         {
             if(destination.SelectedItem is not Mx42NamSlot slot||!slot.CanLoad||slot.Name.Length==0)
@@ -63,11 +61,11 @@ public sealed class Mx42NamWindow:Window
             if(UiDialogs.Show(this,T($"Rename NAM {slot.Index+1:00} from '{slot.Name}' to '{name.Text}'? The editor will back up and rewrite the full model, then verify it byte for byte.",$"¿Renombrar NAM {slot.Index+1:00} de '{slot.Name}' a '{name.Text}'? El editor respaldará y reescribirá el modelo completo y después lo verificará byte a byte."),"Rename NAM",MessageBoxButton.YesNo,MessageBoxImage.Question)!=MessageBoxResult.Yes)return;
             await Mx42NamService.Rename(slot.Index,name.Text,new Progress<string>(x=>status.Text=x));
             await Read();status.Text=T("NAM renamed and full physical readback verified.","NAM renombrado y lectura física íntegra verificada.");
-        });actions.Children.Add(rename);
+        });
+        rename.Margin=new Thickness(0,0,8,0);load.Margin=new Thickness(0);actions.Children.Add(rename);actions.Children.Add(load);
 
-
-        panel.Children.Add(actions);panel.Children.Add(status);
-        panel.Children.Add(new TextBlock{Text=T("Maximum one selected NAM block per preset, including bypassed blocks. Choose among 32 stored models. A selected model cannot be replaced.","Máximo un bloque NAM seleccionado por preset, también apagado. Puedes elegir entre 32 modelos almacenados. No se puede reemplazar el modelo seleccionado."),TextWrapping=TextWrapping.Wrap,FontSize=11,Margin=new Thickness(0,10,0,0)});
+        panel.Children.Add(new TextBlock{Text=T("Maximum one selected NAM block per preset, including bypassed blocks. Choose among 32 stored models. A selected model cannot be replaced.","Máximo un bloque NAM seleccionado por preset, también apagado. Puedes elegir entre 32 modelos almacenados. No se puede reemplazar el modelo seleccionado."),TextWrapping=TextWrapping.Wrap,FontSize=11,Foreground=ModalChrome.TextMuted,Margin=new Thickness(0,4,0,0)});
+        Content=ModalChrome.Apply(this,Title,panel,status,actions);
 
         destination.ItemsSource=Enumerable.Range(0,32).Select(i=>new Mx42NamSlot(i,CatalogRuntime.Current.Mx42NamLabels[i].Split('·',2).Last().Trim(),0,7,false)).ToArray();destination.SelectedIndex=0;UpdateLoad();
 
@@ -111,7 +109,19 @@ public sealed class Mx42NamWindow:Window
         finally{busy=false;foreach(var b in buttons)b.IsEnabled=true;file.IsEnabled=name.IsEnabled=destination.IsEnabled=true;UpdateLoad();}
     }
 
-    static string T(string en,string es)=>UiText.Language=="es"?es:en;
+    static string T(string en,string es)=>UiText.L(en,es,Pt(en));
+    static string Pt(string en)=>en switch
+    {
+        "Browse…"=>"Procurar…",
+        "Destination NAM slot"=>"Slot NAM de destino",
+        "Name · 1–16 letters, numbers, spaces, _ or -"=>"Nome · 1–16 letras, números, espaços, _ ou -",
+        "Rename installed NAM"=>"Renomear NAM instalado",
+        "Native A2 Lite · 48 kHz. Original Input/Output controls and audio engine are retained. No CLO conversion."=>"A2 Lite nativo · 48 kHz. Mantém os controles originais de Entrada/Saída e o motor de áudio. Sem conversão CLO.",
+        "Maximum one selected NAM block per preset, including bypassed blocks. Choose among 32 stored models. A selected model cannot be replaced."=>"Máximo de um bloco NAM selecionado por preset, mesmo desligado. Escolha entre 32 modelos salvos. O modelo selecionado não pode ser substituído.",
+        "Names refreshed. Direct loading is unavailable on this firmware."=>"Nomes atualizados. O carregamento direto não está disponível neste firmware.",
+        "This firmware has no direct NAM32 loader. Installed names are read from the device. NH04 is not used; install the matching firmware extension to load models."=>"Este firmware não possui carregador NAM32 direto. Os nomes são lidos da pedaleira.",
+        _=>en
+    };
 
     Button Add(string text,Func<Task> action)
 

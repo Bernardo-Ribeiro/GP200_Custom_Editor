@@ -52,27 +52,89 @@ public sealed partial class EditorWindow
         catch(Exception error){status.Text=error.Message;UiDialogs.Show(this,error.Message,UiText.T("Pegar preset"));}
         finally{liveBusy=false;IsEnabled=true;}
     }
+    string styleFilter="All";
     IEnumerable<LibraryEntry> VisibleEntries()
     {
         var visible=entries.Where(e=>(librarySource.SelectedIndex==1?e.DeviceSlot.HasValue:!e.DeviceSlot.HasValue)&&(bankChoice.SelectedIndex<=0||(e.DeviceSlot??e.Document.Index)/4==bankChoice.SelectedIndex-1));
+        if(styleFilter!="All")visible=visible.Where(e=>EffectDescriptions.StyleName(e.Document.PatchStyle).Equals(styleFilter,StringComparison.OrdinalIgnoreCase));
         return librarySource.SelectedIndex==1?visible.OrderBy(e=>e.DeviceSlot):visible;
+    }
+    static Button ToolIconButton(string glyph,string tooltip,Action action)
+    {
+        var btn=new Button
+        {
+            Content=glyph,
+            ToolTip=tooltip,
+            Width=24,
+            Height=22,
+            Padding=new Thickness(0),
+            Margin=new Thickness(0,0,2,0),
+            FontSize=12.5,
+            Background=Brush("Transparent"),
+            BorderThickness=new Thickness(0),
+            Foreground=Brush("#cfd8e6"),
+            Cursor=System.Windows.Input.Cursors.Hand
+        };
+        btn.Click+=(_,_)=>action();
+        return btn;
     }
     UIElement BuildWorkspaceSidebar()
     {
-        var panel=new DockPanel{Background=PanelBrush,LastChildFill=true};
-        var top=new StackPanel{Margin=new Thickness(12)};DockPanel.SetDock(top,Dock.Top);panel.Children.Add(top);
-        top.Children.Add(Text(UiText.T("PRESETS"),15,FontWeights.SemiBold));top.Children.Add(librarySource);top.Children.Add(bankChoice);
+        var panel=new DockPanel{Background=Brush("#262d38"),LastChildFill=true};
+        var top=new StackPanel{Margin=new Thickness(10,10,10,4)};DockPanel.SetDock(top,Dock.Top);panel.Children.Add(top);
+        var listHeader=Text(UiText.L("Patch List","Lista de presets","Lista de Presets"),12.5,FontWeights.SemiBold,TextBrush);listHeader.Margin=new Thickness(2,0,0,5);top.Children.Add(listHeader);
+        // Subtle compact source/bank selectors so users can switch between local .prst files and the 256 GP-200 slots
+        var sourceRow=new Grid{Margin=new Thickness(0,0,0,5)};
+        sourceRow.ColumnDefinitions.Add(new(){Width=new GridLength(1.25,GridUnitType.Star)});
+        sourceRow.ColumnDefinitions.Add(new(){Width=new GridLength(5)});
+        sourceRow.ColumnDefinitions.Add(new(){Width=new GridLength(1,GridUnitType.Star)});
+        librarySource.FontSize=9.5;librarySource.MinHeight=21;librarySource.Padding=new Thickness(5,1,5,1);
+        bankChoice.FontSize=9.5;bankChoice.MinHeight=21;bankChoice.Padding=new Thickness(5,1,5,1);
+        sourceRow.Children.Add(librarySource);Grid.SetColumn(bankChoice,2);sourceRow.Children.Add(bankChoice);
+        top.Children.Add(sourceRow);
         librarySource.SelectionChanged+=(_,_)=>{if(!updating)RefreshLibrary();};bankChoice.SelectionChanged+=(_,_)=>RefreshLibrary();
-        search.Margin=new Thickness(0,8,0,8);search.ToolTip=UiText.T("Buscar por nombre o posición");search.TextChanged+=(_,_)=>RefreshLibrary();top.Children.Add(search);
-        var actions=new WrapPanel();
-        actions.Children.Add(Button(UiText.T("←"),()=>NavigatePreset(-1)));actions.Children.Add(Button(UiText.T("→"),()=>NavigatePreset(1)));
-        actions.Children.Add(Button(UiText.T("Guardar"),()=>_=SaveDevice()));actions.Children.Add(Button(UiText.Language=="es"?"Guardar como…":"Save As…",()=>_=SaveDeviceAs()));actions.Children.Add(Button(UiText.T("Importar…"),()=>_=ImportWorkspace()));
-        actions.Children.Add(Button(UiText.T("Exportar…"),Export));actions.Children.Add(Button(UiText.T("Recargar"),()=>_=ReloadWorkspace()));top.Children.Add(actions);
-        actions.Children.Add(Button(UiText.T("Copiar"),()=>CopyWorkspacePreset(library.SelectedItem as LibraryEntry??current)));
-        actions.Children.Add(Button(UiText.T("Pegar…"),()=>_=PasteWorkspacePreset(library.SelectedItem as LibraryEntry??current)));
-        foreach(var action in actions.Children.OfType<Button>()){action.Padding=new Thickness(8,7,8,7);action.Margin=new Thickness(0,0,5,5);action.FontSize=11;}
-        metadataHost.Margin=new Thickness(12);DockPanel.SetDock(metadataHost,Dock.Bottom);panel.Children.Add(metadataHost);
-        library.Background=PanelBrush;library.Foreground=TextBrush;library.BorderThickness=new Thickness(0);library.Padding=new Thickness(8);library.SelectionChanged+=(_,_)=>SelectEntry();
+        // Single Search input matching official V1.8.1
+        search.Margin=new Thickness(0,0,0,6);search.Padding=new Thickness(7,4,7,4);search.ToolTip=UiText.L("Search by name or position","Buscar por nombre o posición","Buscar por nome ou posição");search.TextChanged+=(_,_)=>RefreshLibrary();
+        top.Children.Add(search);
+        // Single compact icon toolbar row (Left: Save, Rename, Copy, Paste | Right: Import, Export, Refresh, MoveUp/Down)
+        var iconBar=new Grid{Margin=new Thickness(0,0,0,6)};
+        iconBar.ColumnDefinitions.Add(new());
+        iconBar.ColumnDefinitions.Add(new(){Width=GridLength.Auto});
+        var leftIcons=new StackPanel{Orientation=Orientation.Horizontal};
+        leftIcons.Children.Add(ToolIconButton("💾",UiText.L("Save patch","Guardar preset","Salvar preset"),()=>Guard(()=>_=SaveDevice())));
+        leftIcons.Children.Add(ToolIconButton("✎",UiText.L("Rename patch","Renombrar preset","Renomear preset"),()=>Guard(()=>_=RenameWorkspacePreset(library.SelectedItem as LibraryEntry??current))));
+        leftIcons.Children.Add(ToolIconButton("⧉",UiText.L("Copy patch","Copiar preset","Copiar preset"),()=>Guard(()=>CopyWorkspacePreset(library.SelectedItem as LibraryEntry??current))));
+        leftIcons.Children.Add(ToolIconButton("📋",UiText.L("Paste patch","Pegar preset","Colar preset"),()=>Guard(()=>_=PasteWorkspacePreset(library.SelectedItem as LibraryEntry??current))));
+        var rightIcons=new StackPanel{Orientation=Orientation.Horizontal};
+        rightIcons.Children.Add(ToolIconButton("⬇",UiText.L("Import .prst / .gpscene","Importar .prst / .gpscene","Importar .prst / .gpscene"),()=>Guard(()=>_=ImportWorkspace())));
+        rightIcons.Children.Add(ToolIconButton("⬆",UiText.L("Export preset","Exportar preset","Exportar preset"),()=>Guard(Export)));
+        rightIcons.Children.Add(ToolIconButton("↑",UiText.L("Previous patch","Preset anterior","Preset anterior"),()=>Guard(()=>NavigatePreset(-1))));
+        rightIcons.Children.Add(ToolIconButton("↓",UiText.L("Next patch","Siguiente preset","Próximo preset"),()=>Guard(()=>NavigatePreset(1))));
+        Grid.SetColumn(rightIcons,1);iconBar.Children.Add(leftIcons);iconBar.Children.Add(rightIcons);
+        top.Children.Add(iconBar);
+        // 3-column table header: NO. | Patch Name | Style ▾
+        var columnsHeader=new Border{Background=Brush("#1e242e"),BorderBrush=Brush("#364052"),BorderThickness=new Thickness(1),CornerRadius=new CornerRadius(3),Padding=new Thickness(6,3,4,3),Margin=new Thickness(0,0,0,2)};
+        var colGrid=new Grid();
+        colGrid.ColumnDefinitions.Add(new(){Width=new GridLength(42)});
+        colGrid.ColumnDefinitions.Add(new(){Width=new GridLength(1,GridUnitType.Star)});
+        colGrid.ColumnDefinitions.Add(new(){Width=new GridLength(60)});
+        var noCol=Text(UiText.L("NO.","N.º","Nº"),10.5,FontWeights.SemiBold,Muted);noCol.VerticalAlignment=VerticalAlignment.Center;colGrid.Children.Add(noCol);
+        var colName=Text(UiText.L("Patch Name","Nombre","Nome"),10.5,FontWeights.SemiBold,Muted);colName.VerticalAlignment=VerticalAlignment.Center;Grid.SetColumn(colName,1);colGrid.Children.Add(colName);
+        var allLabel=UiText.L("All","Todos","Todos");
+        var styleDrop=new ComboBox
+        {
+            ItemsSource=new[]{allLabel}.Concat(EffectDescriptions.StyleNames).ToArray(),
+            SelectedIndex=0,
+            FontSize=9.5,
+            MinHeight=19,
+            Padding=new Thickness(4,1,4,1),
+            ToolTip=UiText.L("Filter by style","Filtrar por estilo","Filtrar por estilo")
+        };
+        styleDrop.SelectionChanged+=(_,_)=>{if(styleDrop.SelectedItem is string s){styleFilter=s==allLabel?"All":s;RefreshLibrary();}};
+        Grid.SetColumn(styleDrop,2);colGrid.Children.Add(styleDrop);
+        columnsHeader.Child=colGrid;top.Children.Add(columnsHeader);
+        metadataHost.Margin=new Thickness(8,6,8,8);DockPanel.SetDock(metadataHost,Dock.Bottom);panel.Children.Add(metadataHost);
+        library.Background=Brush("#1b212c");library.Foreground=TextBrush;library.BorderThickness=new Thickness(0,1,0,1);library.BorderBrush=Brush("#364052");library.Padding=new Thickness(3,3,3,3);library.FontSize=11;library.SelectionChanged+=(_,_)=>SelectEntry();
         var presetMenu=DarkContextMenu(this);var copy=new MenuItem{Header=UiText.T("Copiar preset")};var paste=new MenuItem{Header=UiText.T("Pegar preset aquí…")};var rename=new MenuItem{Header=UiText.T("Renombrar")};presetMenu.Items.Add(rename);presetMenu.Items.Add(new Separator());presetMenu.Items.Add(copy);presetMenu.Items.Add(paste);library.ContextMenu=presetMenu;
         library.PreviewMouseRightButtonDown+=(_,e)=>
         {
@@ -197,13 +259,49 @@ public sealed partial class EditorWindow
     {
         if(current==null)return;var doc=current.Document;
         UpdateWorkspaceValues(doc);
-        patchOverview.Children.Clear();patchOverview.Children.Add(Text(live?.ExpressionState is { } state?$"EXP 1: {state.InternalLabel}   EXP 2: {state.ExternalLabel}":"EXP 1 / EXP 2",11,FontWeights.Normal,Muted));
-        var quickTitle=Text("Quick Access",12,FontWeights.SemiBold);quickTitle.Margin=new Thickness(0,16,0,10);patchOverview.Children.Add(quickTitle);
+        patchOverview.Children.Clear();
+        UIElement ShortcutLine(string label,string tooltip,Action onClick)
+        {
+            var b=new Border{Background=System.Windows.Media.Brushes.Transparent,CornerRadius=new CornerRadius(3),Padding=new Thickness(4,3,4,3),Margin=new Thickness(-4,0,-4,2),Cursor=System.Windows.Input.Cursors.Hand,ToolTip=tooltip};
+            var t=Text(label,11,FontWeights.Normal,Brush("#dbe4f0"));
+            t.TextTrimming=TextTrimming.CharacterEllipsis;
+            t.TextWrapping=TextWrapping.NoWrap;
+            b.Child=t;
+            b.MouseEnter+=(_,_)=>b.Background=Brush("#2f3c50");
+            b.MouseLeave+=(_,_)=>b.Background=System.Windows.Media.Brushes.Transparent;
+            b.MouseLeftButtonDown+=(_,e)=>{e.Handled=true;Guard(onClick);};
+            return b;
+        }
+        string expLabel=live?.ExpressionState is { } state
+            ?$"EXP 1: {state.InternalLabel}   EXP 2: {state.ExternalLabel}"
+            :"EXP 1 / EXP 2";
+        patchOverview.Children.Add(ShortcutLine(expLabel,UiText.L("Open EXP Setting","Abrir ajustes de EXP","Abrir config. de EXP"),()=>OpenPatchSettings(1)));
+        var quickTitle=Text(UiText.L("Quick Access Para 1-3:","Acceso rápido Para 1-3:","Acesso rápido Para 1-3:"),11,FontWeights.SemiBold,Brush("#9fb0c8"));quickTitle.Margin=new Thickness(0,8,0,4);
+        quickTitle.Cursor=System.Windows.Input.Cursors.Hand;quickTitle.ToolTip=UiText.L("Open Quick Access settings","Abrir acceso rápido","Abrir acesso rápido");
+        quickTitle.MouseLeftButtonDown+=(_,_)=>Guard(()=>OpenPatchSettings(2));
+        patchOverview.Children.Add(quickTitle);
         foreach(var assignment in doc.Quick)
         {
-            string target=assignment.Module==12?UiText.T("Patch Tempo"):assignment.Module==11?UiText.T("Patch Volume"):assignment.Module==255?"OFF":assignment.Module<11?EffectLabel(doc,assignment.Module)+" · "+(catalog.Find(assignment.Module,doc.GetEffect(assignment.Module).Code)?.Assignment(assignment.Parameter)?.Name??assignment.Parameter.ToString()):"OFF";
-            var line=Text($"{assignment.Slot+1}  {target}",11);line.Margin=new Thickness(0,0,0,8);patchOverview.Children.Add(line);
+            string target;
+            Action action;
+            string tip;
+            if(assignment.Module==12){target=UiText.L("Patch Tempo","Tempo del preset","Tempo do Preset");action=()=>OpenPatchSettings(2);tip=UiText.L("Open Quick Access settings","Abrir acceso rápido","Abrir acesso rápido");}
+            else if(assignment.Module==11){target=UiText.L("Patch Volume","Volumen del preset","Volume do Preset");action=()=>{if(summarySliders?.Length>0)summarySliders[0].Focus();};tip=UiText.L("Jump to Patch VOL","Ir a Volumen","Ir para Volume");}
+            else if(assignment.Module<11)
+            {
+                byte mod=assignment.Module;
+                var alg=catalog.Find(mod,doc.GetEffect(mod).Code);
+                string algName=alg?.Name??"";
+                string paramName=alg?.Assignment(assignment.Parameter)?.Name??assignment.Parameter.ToString();
+                target=$"{EffectLabel(doc,mod)}{(algName.Length>0?"-"+algName:"")}-{paramName}";
+                action=()=>{selectedModule=mod;algorithmFilter="";Render();tabs.SelectedIndex=0;};
+                tip=UiText.L($"Jump to {EffectLabel(doc,mod)} ({algName})",$"Ir a {EffectLabel(doc,mod)} ({algName})",$"Ir para {EffectLabel(doc,mod)} ({algName})");
+            }
+            else{target="OFF";action=()=>OpenPatchSettings(2);tip=UiText.L("Assign Quick Access parameter","Asignar parámetro rápido","Atribuir parâmetro rápido");}
+            patchOverview.Children.Add(ShortcutLine($"{assignment.Slot+1}: {target}",tip,action));
         }
+        string loopSummary=doc.FxLoopMode==0?UiText.L("Parallel","Paralelo","Paralelo"):doc.FxLoopMode==1?UiText.L("Series","Serie","Série"):"CHAIN";
+        patchOverview.Children.Add(ShortcutLine($"FX LOOP: {loopSummary} · S:{doc.FxSendLevel} R:{doc.FxReturnLevel}",UiText.L("Open FX Loop settings","Abrir ajustes de FX Loop","Abrir config. de FX Loop"),()=>OpenPatchSettings(3)));
         ScrollViewer? ListScroll(DependencyObject node)
         {
             if(node is ScrollViewer viewer)return viewer;
@@ -214,9 +312,9 @@ public sealed partial class EditorWindow
         var previousList=algorithmHost.Children.OfType<ListBox>().FirstOrDefault(l=>Equals(l.Tag,$"algorithm-list-{selectedModule}"));
         double? previousOffset=previousList==null?null:ListScroll(previousList)?.VerticalOffset;
         algorithmHost.Children.Clear();AddMx42FamilySelector(doc);
-        var filter=new TextBox{Text=algorithmFilter,Margin=new Thickness(0,10,0,8),ToolTip=UiText.T("Buscar algoritmo")};algorithmHost.Children.Add(filter);
+        var filter=new TextBox{Text=algorithmFilter,Margin=new Thickness(0,0,0,5),Padding=new Thickness(7,3,7,3),ToolTip=UiText.T("Search model"),Background=Brush("#171c24"),BorderBrush=Brush("#364052")};algorithmHost.Children.Add(filter);
         foreach(UIElement header in algorithmHost.Children)DockPanel.SetDock(header,Dock.Top);
-        var list=new ListBox{Tag=$"algorithm-list-{selectedModule}",SelectedValuePath=nameof(AlgorithmInfo.Code),DisplayMemberPath="Name",Background=PanelBrush,Foreground=TextBrush,BorderThickness=new Thickness(0),MaxHeight=490,VerticalAlignment=VerticalAlignment.Top,FontSize=12};
+        var list=new ListBox{Tag=$"algorithm-list-{selectedModule}",SelectedValuePath=nameof(AlgorithmInfo.Code),DisplayMemberPath="Name",Background=Brush("#171c24"),Foreground=TextBrush,BorderThickness=new Thickness(0),VerticalAlignment=VerticalAlignment.Stretch,FontSize=11.5};
         void Fill(){list.ItemsSource=InspectorAlgorithms(doc).Where(a=>a.Name.Contains(filter.Text,StringComparison.OrdinalIgnoreCase)).ToList();list.SelectedValue=doc.GetEffect(selectedModule).Code;}
         int inspectorModule=selectedModule;Fill();filter.TextChanged+=(_,_)=>{algorithmFilter=filter.Text;Fill();};list.SelectionChanged+=(_,_)=>{if(ReferenceEquals(list.Parent,algorithmHost)&&selectedModule==inspectorModule&&list.SelectedItem is AlgorithmInfo choice&&current!=null){var editable=current==liveEntry&&desiredLive!=null?desiredLive:current.Document;if(choice.Code!=editable.GetEffect(inspectorModule).Code)Guard(()=>Edit(d=>d.SetAlgorithm(inspectorModule,choice)));}};algorithmHost.Children.Add(list);
         bool sameChoices=previousList!=null&&previousList.Items.Cast<AlgorithmInfo>().Select(a=>a.Code).SequenceEqual(list.Items.Cast<AlgorithmInfo>().Select(a=>a.Code));
@@ -227,7 +325,8 @@ public sealed partial class EditorWindow
             if(list.SelectedItem!=null)list.ScrollIntoView(list.SelectedItem);
         }));
     }
-    void OpenPatchSettings()
+    void OpenPatchSettings()=>OpenPatchSettings(0);
+    void OpenPatchSettings(int initialSection)
     {
         if(current==null)return;
         var entry=current;
@@ -235,7 +334,7 @@ public sealed partial class EditorWindow
         var window=new PatchSettingsWindow(()=>desiredLive??(entry.LoopDraft.HasValue?entry.WorkingCopy():entry.Document),action=>{if(current==entry)Edit(action);},catalog,()=>liveBusy||livePump,
             ()=>live==session?session?.ExpressionState:null,
             async()=>live==session&&session!=null?await session.RefreshExpressionStateAsync():null,
-            ()=>status.Text){Owner=this,CanConfigureChainFx=()=>current==entry&&(entry.DeviceSlot==null||session!=null&&live==session&&entry==liveEntry),
+            ()=>status.Text,initialSection){Owner=this,CanConfigureChainFx=()=>current==entry&&(entry.DeviceSlot==null||session!=null&&live==session&&entry==liveEntry),
             BasicChainAvailable=(entry.DeviceSlot==null&&entry!=liveEntry)||
                 (session!=null&&entry==liveEntry&&Mx42ChainUsb.Available),
             ChainFxAvailable=ChainFx.Available(entry.Document.RoutingWord(1),
