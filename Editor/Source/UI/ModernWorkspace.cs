@@ -349,16 +349,13 @@ public sealed partial class EditorWindow
     void UpdateModernConnection()
     {
         bool online=live!=null;
-        connectionBadge.Text=(online?"● USB":"○ Offline")+" · "+(catalog.IsMx42?"Custom":"Stock");
-        connectionBadge.Foreground=online?Brush("#38d39f"):Muted;
+        connectionBadge.Text=(online?"● USB":"● DEMO")+" · "+(catalog.IsMx42?"Custom":"Stock");
+        connectionBadge.Foreground=online?Brush("#38d39f"):Brush("#f5b942");
         connectionBadge.ToolTip=catalog.ProfileStatus;
         if(drumControlWell!=null)
         {
-            drumControlWell.IsEnabled=online;
-            drumControlWell.Opacity=online?1.0:0.55;
-            drumControlWell.ToolTip=online
-                ?UiText.L("GP-200 Drum controls","Controles de ritmo GP-200","Controles de bateria GP-200")
-                :UiText.L("Connect GP-200 to control Drums","Conecta la GP-200 para controlar los ritmos","Conecte a GP-200 para controlar a bateria");
+            drumControlWell.IsEnabled=true;
+            drumControlWell.Opacity=1.0;
         }
         UpdateChainInteraction();
     }

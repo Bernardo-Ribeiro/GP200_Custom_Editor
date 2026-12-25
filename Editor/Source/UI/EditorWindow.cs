@@ -129,7 +129,8 @@ public sealed partial class EditorWindow:Window
         refreshTimer.Tick+=async(_,_)=>{if(live==null)await TryAutoConnect();else await PollDevice();UpdateModernConnection();await RefreshSceneToolbar();if(renderQueued&&!sliderGesture&&!liveBusy&&!livePump)Render();};refreshTimer.Start();Closed+=(_,_)=>refreshTimer.Stop();
         Closing+=(_,eventArgs)=>{if(liveBusy||loadingLibrary){eventArgs.Cancel=true;return;}if(entries.Any(e=>e.Dirty)&&UiDialogs.Show(this,UiText.T("Hay cambios locales sin exportar. ¿Cerrar?"),UiText.T("Cambios locales"),MessageBoxButton.YesNo,MessageBoxImage.Question)!=MessageBoxResult.Yes)eventArgs.Cancel=true;};
         foreach(string path in paths)Load(path);
-        RefreshLibrary();if(entries.Count>0){library.SelectedItem=entries[0];current=entries[0];Render();status.Text=UiText.T($"{entries.Count} presets abiertos. Los originales se conservan.");}else RenderEmpty();
+        if(entries.Count==0)foreach(var sample in DemoMockBank.Create(CatalogRuntime.Current))entries.Add(sample);
+        RefreshLibrary();if(entries.Count>0){library.SelectedItem=entries[0];current=entries[0];Render();status.Text="DEMO MODE (screenshots only) · Not connected to a real GP-200.";}else RenderEmpty();
     }
     static Brush Brush(string color)=>(Brush)new BrushConverter().ConvertFromString(color)!;
     static TextBlock Text(string value,double size=14,FontWeight? weight=null,Brush? brush=null)=>new(){Text=value,FontSize=size,FontWeight=weight??FontWeights.Normal,Foreground=brush??TextBrush,TextWrapping=TextWrapping.Wrap};

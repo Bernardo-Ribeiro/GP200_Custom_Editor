@@ -144,6 +144,35 @@ public sealed partial class SettingsWindow : Window
         outer.Child = root;
         Content = outer;
 
+        if (state == null)
+        {
+            var g72 = new byte[72];
+            System.Buffers.Binary.BinaryPrimitives.WriteInt16LittleEndian(g72.AsSpan(8), 1); // E.GT
+            System.Buffers.Binary.BinaryPrimitives.WriteInt16LittleEndian(g72.AsSpan(16), 1); // Wet L
+            System.Buffers.Binary.BinaryPrimitives.WriteInt16LittleEndian(g72.AsSpan(18), 1); // Wet R
+            var eq124 = new byte[124];
+            System.Buffers.Binary.BinaryPrimitives.WriteSingleLittleEndian(eq124.AsSpan(1 * 4), 19);
+            System.Buffers.Binary.BinaryPrimitives.WriteSingleLittleEndian(eq124.AsSpan(8 * 4), 100);
+            System.Buffers.Binary.BinaryPrimitives.WriteSingleLittleEndian(eq124.AsSpan(9 * 4), 0.7f);
+            System.Buffers.Binary.BinaryPrimitives.WriteSingleLittleEndian(eq124.AsSpan(12 * 4), 500);
+            System.Buffers.Binary.BinaryPrimitives.WriteSingleLittleEndian(eq124.AsSpan(13 * 4), 0.7f);
+            System.Buffers.Binary.BinaryPrimitives.WriteSingleLittleEndian(eq124.AsSpan(16 * 4), 1000);
+            System.Buffers.Binary.BinaryPrimitives.WriteSingleLittleEndian(eq124.AsSpan(17 * 4), 0.7f);
+            System.Buffers.Binary.BinaryPrimitives.WriteSingleLittleEndian(eq124.AsSpan(20 * 4), 5000);
+            System.Buffers.Binary.BinaryPrimitives.WriteSingleLittleEndian(eq124.AsSpan(21 * 4), 0.7f);
+            System.Buffers.Binary.BinaryPrimitives.WriteSingleLittleEndian(eq124.AsSpan(28 * 4), 20001);
+            System.Buffers.Binary.BinaryPrimitives.WriteSingleLittleEndian(eq124.AsSpan(30 * 4), 50);
+            state = new DeviceSettings(
+            [
+                new WireRecord(0x1007, g72),
+                new WireRecord(0x1004, eq124),
+                new WireRecord(0x100e, new byte[44]),
+                new WireRecord(0x100e, new byte[44]),
+                new WireRecord(0x100e, new byte[44]),
+                new WireRecord(0x1002, new byte[8]),
+                new WireRecord(0x1000, new byte[2])
+            ]);
+        }
         ShowTab(0);
         UpdateConnectionIndicator();
         Loaded += async (_, _) =>
